@@ -30,5 +30,7 @@ backend/**/application-local.properties
 
 # Root documentation
 /docs/*
+!/docs/images/
+!/docs/images/**
 !/docs/业务派单系统未接入时的专家接口与模拟数据.md
 !/docs/课题一_专家平台工作交接说明.md
