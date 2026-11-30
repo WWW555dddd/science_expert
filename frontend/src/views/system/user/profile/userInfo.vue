@@ -16,14 +16,18 @@
          </el-radio-group>
       </el-form-item>
       <el-form-item>
-      <el-button type="primary" @click="submit">保存</el-button>
-      <el-button type="danger" @click="close">关闭</el-button>
+         <el-button type="primary" :loading="saving" @click="submit">保存</el-button>
+         <el-button type="danger" @click="close">关闭</el-button>
       </el-form-item>
    </el-form>
 </template>
 
 <script setup>
 import { updateUserProfile } from "@/api/system/user"
+import useUserStore from '@/store/modules/user'
+const userStore = useUserStore()
+const saving = ref(false)
+const emit = defineEmits(['saved'])
 
 const props = defineProps({
   user: {
@@ -42,12 +46,19 @@ const rules = ref({
 
 /** 提交按钮 */
 function submit() {
+  if (saving.value) return
   proxy.$refs.userRef.validate(valid => {
-    if (valid) {
-      updateUserProfile(form.value).then(() => {
+    if (valid && !saving.value) {
+      const submitted = { ...form.value }
+      saving.value = true
+      updateUserProfile(submitted).then(() => {
+        userStore.nickName = submitted.nickName
+        emit('saved', submitted)
         proxy.$modal.msgSuccess("修改成功")
-        props.user.phonenumber = form.value.phonenumber
-        props.user.email = form.value.email
+      }).catch(() => {
+        // 请求层已经显示保存失败的原因。
+      }).finally(() => {
+        saving.value = false
       })
     }
   })

@@ -1,7 +1,6 @@
--- 三类待审核业务流程演示数据（MySQL 8+，可重复执行）。
--- 1. 业务经办人员：专家已接受任务，等待经办人员确认正式安排。
--- 2. 管理员：待审批的画像评价。
--- 3. 管理员：待处理的风险预警。
+-- 两类待审核业务流程演示数据（MySQL 8+，可重复执行）。
+-- 1. 管理员：待审批的画像评价。
+-- 2. 管理员：待处理的风险预警。
 USE science_expert;
 
 START TRANSACTION;
@@ -26,103 +25,7 @@ SET @demo_expert_user_id = coalesce(
     )
 );
 
-SET @demo_service_region = coalesce(
-    (
-        SELECT nullif(service_region, '')
-        FROM expert_profile
-        WHERE user_id = @demo_expert_user_id
-        LIMIT 1
-    ),
-    '江西省'
-);
-SET @demo_industry = coalesce(
-    (
-        SELECT nullif(industry_field, '')
-        FROM expert_profile
-        WHERE user_id = @demo_expert_user_id
-        LIMIT 1
-    ),
-    '人工智能'
-);
-
-SET @demo_schedule_start = coalesce(
-    (
-        SELECT start_time
-        FROM expert_schedule
-        WHERE user_id = @demo_expert_user_id
-          AND weekly_capacity > 0
-          AND end_time > start_time
-        ORDER BY weekday, start_time
-        LIMIT 1
-    ),
-    '07:30:00'
-);
-SET @demo_schedule_end = coalesce(
-    (
-        SELECT end_time
-        FROM expert_schedule
-        WHERE user_id = @demo_expert_user_id
-          AND weekly_capacity > 0
-          AND end_time > start_time
-        ORDER BY weekday, start_time
-        LIMIT 1
-    ),
-    '09:30:00'
-);
-SET @demo_weekday = coalesce(
-    (
-        SELECT weekday
-        FROM expert_schedule
-        WHERE user_id = @demo_expert_user_id
-          AND weekly_capacity > 0
-          AND end_time > start_time
-        ORDER BY weekday, start_time
-        LIMIT 1
-    ),
-    1
-);
-SET @demo_days_ahead = mod(
-    @demo_weekday - (weekday(curdate()) + 1) + 7,
-    7
-);
-SET @demo_days_ahead = if(@demo_days_ahead = 0, 7, @demo_days_ahead) + 14;
-SET @demo_service_day = date_add(curdate(), interval @demo_days_ahead day);
-SET @demo_service_start = timestamp(@demo_service_day, @demo_schedule_start);
-SET @demo_service_end = timestamp(@demo_service_day, @demo_schedule_end);
-
--- 一、业务经办人员待确认正式安排。
-DELETE FROM expert_task_conflict_confirmation
-WHERE external_task_id = 'DEMO-BUSINESS-ACCEPTANCE-20261123-001';
-
-INSERT INTO expert_task_conflict_confirmation
-    (external_task_id, expert_user_id, service_start, service_end,
-     service_mode, service_region, industry, conflict_status, status,
-     arrangement_status, statement, requested_by, request_time, confirmed_at,
-     source_system, version)
-VALUES
-    ('DEMO-BUSINESS-ACCEPTANCE-20261123-001', @demo_expert_user_id,
-     @demo_service_start, @demo_service_end, 'REMOTE',
-     @demo_service_region, @demo_industry, 'NONE', 'ACCEPTED',
-     'NOT_CONFIRMED',
-     '模拟专家已接受本次任务，并确认不存在利益冲突，等待业务经办人员确认正式安排。',
-     'admin', date_sub(now(), interval 1 hour), now(), 'demo-review-seed', 1);
-
-DELETE FROM expert_business_context_snapshot
-WHERE external_task_id = 'DEMO-BUSINESS-ACCEPTANCE-20261123-001';
-
-INSERT INTO expert_business_context_snapshot
-    (expert_user_id, external_task_id, task_type, service_start, service_end,
-     service_mode, service_region, industry, occupancy_status, conflict_status,
-     source_system, source_kind, source_version, verified_at, create_by,
-     create_time)
-VALUES
-    (@demo_expert_user_id, 'DEMO-BUSINESS-ACCEPTANCE-20261123-001',
-     'DEMO_BUSINESS_ACCEPTANCE', @demo_service_start, @demo_service_end,
-     'REMOTE', @demo_service_region, @demo_industry, 'FREE', 'NONE',
-     'demo-review-seed', 'MOCK', 'business-acceptance-pending-arrangement',
-     now(), 'seed', now());
-
--- 二、管理员待审批的画像评价。
+-- 一、管理员待审批的画像评价。
 INSERT INTO expert_service_evidence
     (source_event_id, expert_user_id, evidence_type, external_task_id,
      source_system, source_kind, occurred_at, title, summary, raw_payload,
@@ -179,7 +82,7 @@ VALUES
      '模拟画像评价服务报告：已完成相近产业方向的科技保险专家服务。',
      0.78, now());
 
--- 三、管理员待处理的风险预警。
+-- 二、管理员待处理的风险预警。
 INSERT INTO expert_risk_review
     (evidence_id, source_event_id, expert_user_id, risk_type, severity,
      title, summary, status, reviewer_id, reviewer_name, review_comment,
@@ -211,13 +114,10 @@ COMMIT;
 
 SELECT
     @demo_expert_user_id AS expert_user_id,
-    'DEMO-BUSINESS-ACCEPTANCE-20261123-001' AS business_review_task_id,
     @demo_suggestion_id AS pending_profile_suggestion_id,
     (
         SELECT risk_id
         FROM expert_risk_review
         WHERE source_event_id = 'DEMO-RISK-REVIEW-20261123-001'
         LIMIT 1
-    ) AS pending_risk_review_id,
-    @demo_service_start AS demo_task_service_start,
-    @demo_service_end AS demo_task_service_end;
+    ) AS pending_risk_review_id;

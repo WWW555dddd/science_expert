@@ -500,7 +500,9 @@ public class ExpertReviewService
         boolean exitRequest = "EXITED".equals(request.getTargetStatus());
         boolean creditRestoreRequest = "CREDIT_BLOCKED".equals(request.getSourceStatus())
                 && "AVAILABLE".equals(request.getTargetStatus());
-        if (!exitRequest && !creditRestoreRequest)
+        boolean creditBlockRequest = "CREDIT_BLOCKED".equals(request.getTargetStatus())
+                && !"CREDIT_BLOCKED".equals(request.getSourceStatus());
+        if (!exitRequest && !creditRestoreRequest && !creditBlockRequest)
         {
             throw new ServiceException("不支持该专家状态申请");
         }
@@ -516,6 +518,10 @@ public class ExpertReviewService
         }
         if ("APPROVE".equals(action.getAction()))
         {
+            if (creditBlockRequest && !creditService.isBelowThreshold(request.getUserId()))
+            {
+                throw new ServiceException("专家当前信誉分已不低于阈值，请驳回该禁止接单申请");
+            }
             if (platformMapper.updateProfileServiceStatusIfCurrent(request.getUserId(),
                     request.getSourceStatus(), request.getTargetStatus()) == 0)
             {

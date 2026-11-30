@@ -72,6 +72,19 @@ class ExpertStatusWorkflowTest
     }
 
     @Test
+    void expertCannotSelfRequestCreditBlock()
+    {
+        ExpertStatusChange change = new ExpertStatusChange();
+        change.setServiceStatus("CREDIT_BLOCKED");
+        change.setReason("自行禁止接单");
+
+        assertThrows(ServiceException.class,
+                () -> workspaceService.submitStatusChange(change, 9L, "expert-a"));
+        verify(platformMapper, never()).selectProfileByUserIdForUpdate(any());
+        verify(platformMapper, never()).insertStatusRequest(any());
+    }
+
+    @Test
     void expertExitCreatesReviewRequestWithoutChangingEffectiveStatus()
     {
         ExpertProfile profile = profile(9L, "AVAILABLE");
@@ -247,6 +260,53 @@ class ExpertStatusWorkflowTest
         reviewService.reviewStatusRequest(52L, action, reviewer);
 
         verify(creditService).restoreAfterApprovedRequest(17L, 52L, reviewer);
+    }
+
+    @Test
+    void approvingCreditBlockApplicationBlocksOnlyAfterReview()
+    {
+        ExpertStatusRequest overview = request(53L, 19L, "PENDING");
+        overview.setTargetStatus("CREDIT_BLOCKED");
+        overview.setCreditRelated("1");
+        ExpertStatusRequest locked = request(53L, 19L, "PENDING");
+        locked.setTargetStatus("CREDIT_BLOCKED");
+        locked.setCreditRelated("1");
+        when(platformMapper.selectStatusRequestById(53L)).thenReturn(overview);
+        when(platformMapper.selectProfileByUserIdForUpdate(19L))
+                .thenReturn(profile(19L, "AVAILABLE"));
+        when(platformMapper.selectStatusRequestByIdForUpdate(53L)).thenReturn(locked);
+        when(creditService.isBelowThreshold(19L)).thenReturn(true);
+        when(platformMapper.updateProfileServiceStatusIfCurrent(19L,
+                "AVAILABLE", "CREDIT_BLOCKED")).thenReturn(1);
+        when(platformMapper.resolveStatusRequest(53L, 0, "APPROVED", 7L,
+                "reviewer-a", "达到禁止接单条件")).thenReturn(1);
+        when(reviewer.getUserId()).thenReturn(7L);
+        when(reviewer.getUsername()).thenReturn("reviewer-a");
+        ExpertStatusReviewAction action = new ExpertStatusReviewAction();
+        action.setAction("APPROVE");
+        action.setComment("达到禁止接单条件");
+        action.setVersion(0);
+
+        reviewService.reviewStatusRequest(53L, action, reviewer);
+
+        verify(platformMapper).updateProfileServiceStatusIfCurrent(
+                19L, "AVAILABLE", "CREDIT_BLOCKED");
+        verify(creditService, never()).restoreAfterApprovedRequest(any(), any(), any());
+    }
+
+    @Test
+    void expertCannotCancelSystemCreditBlockRequest()
+    {
+        ExpertStatusRequest request = request(54L, 20L, "PENDING");
+        request.setTargetStatus("CREDIT_BLOCKED");
+        when(platformMapper.selectStatusRequestById(54L)).thenReturn(request);
+        when(platformMapper.selectProfileByUserIdForUpdate(20L))
+                .thenReturn(profile(20L, "AVAILABLE"));
+        when(platformMapper.selectStatusRequestByIdForUpdate(54L)).thenReturn(request);
+
+        assertThrows(ServiceException.class,
+                () -> workspaceService.cancelStatusRequest(54L, 0, 20L, "expert-d"));
+        verify(platformMapper, never()).cancelStatusRequest(any(), any(), any(), any(), any());
     }
 
     @Test

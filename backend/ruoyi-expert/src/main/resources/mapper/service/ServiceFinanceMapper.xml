@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.expert.mapper.ServiceFinanceMapper">
+    <select id="lockOrder" resultType="string">
+        select order_id from expert_service_order where order_id=#{orderId} for update
+    </select>
+    <select id="budgets" resultType="com.ruoyi.expert.domain.ServiceFinance$Budget">
+        select b.budget_id,q.quote_id as estimate_id,
+               q.standard_version,q.total as estimated,
+               q.items as estimate_items,b.requested,
+               b.applicant,b.source_role,b.reason,b.status,b.approved,b.reviewer,b.review_note,b.create_time,
+               b.previous_approved,case when b.previous_approved is not null then b.difference end as difference
+        from expert_service_budget b
+        left join expert_service_preparation_quote q on q.quote_id=b.quote_id and b.previous_approved is not null
+        where b.order_id=#{orderId} order by b.create_time,b.budget_id
+    </select>
+    <insert id="insertBudget">
+        insert into expert_service_budget (budget_id,order_id,estimate_id,requested,applicant,source_role,reason,status)
+        values (#{id},#{orderId},null,#{input.requested},#{user},#{role},#{input.reason},'PENDING')
+    </insert>
+    <update id="insertAdjustmentBasis">
+        update expert_service_budget set quote_id=#{quoteId},previous_approved=#{previous},difference=#{difference} where budget_id=#{id}
+    </update>
+    <update id="reviewBudget">
+        update expert_service_budget set status=#{status},approved=#{input.amount},reviewer=#{user},
+            review_note=#{input.note},review_time=current_timestamp where budget_id=#{id} and status='PENDING'
+    </update>
+    <update id="setBudget">
+        update expert_service_order set approved_budget=#{amount},version=version+1,update_time=current_timestamp
+        where order_id=#{orderId}
+    </update>
+    <select id="claims" resultType="com.ruoyi.expert.domain.ServiceFinance$Claim">
+        select c.claim_id,beneficiary,applicant,standard_version,waiver,reason,items,submitted,approved,c.file_id,
+               c.file_version,c.content_hash,status,first_reviewer,final_reviewer,batch_no,receipt_amount,create_time,l.member_id,l.settlement_kind,
+               c.service_facts,case when c.service_facts is not null then c.report_reference end as report_reference,
+               case when c.service_facts is not null then c.report_file_id end as report_file_id,r.file_name report_file_name,v.file_name voucher_name,c.expected_payment_at
+        from expert_service_expense c left join expert_service_claim_member l on l.claim_id=c.claim_id
+        left join expert_service_document r on r.file_id=c.report_file_id and r.order_id=c.order_id and c.service_facts is not null
+        left join expert_service_document v on v.file_id=c.file_id and v.order_id=c.order_id
+        where c.order_id=#{orderId}
+        <if test="user != null">and (applicant=#{user} or beneficiary=#{user})</if>
+        order by sequence_id
+    </select>
+    <select id="receipts" resultType="com.ruoyi.expert.domain.ServiceFinance$Receipt">
+        select p.claim_id,p.receipt_no,p.kind,p.amount,p.occurred_at,p.original_receipt_no,p.note
+        from expert_service_finance_receipt p join expert_service_expense c on c.claim_id=p.claim_id
+        where c.order_id=#{orderId}
+        <if test="user != null">and (c.applicant=#{user} or c.beneficiary=#{user})</if>
+        order by p.sequence_id
+    </select>
+    <sql id="claimScope">
+        where c.order_id=#{orderId}
+        <if test="user != null">and (c.applicant=#{user} or c.beneficiary=#{user})</if>
+    </sql>
+    <select id="expenseLines" resultType="com.ruoyi.expert.domain.ServiceFinance$ExpenseLine">
+        select l.claim_id,l.line_index,l.code,l.amount,l.basis
+        from expert_service_expense_line l join expert_service_expense c on c.claim_id=l.claim_id
+        <include refid="claimScope"/><if test="claimId != null"> and c.claim_id=#{claimId}</if>
+        order by c.sequence_id,l.line_index
+    </select>
+    <select id="reviews" resultType="com.ruoyi.expert.domain.ServiceFinance$ExpenseReview">
+        select r.claim_id,r.review_stage,r.reviewer,r.decision,r.amount,r.note,r.expected_payment_at,r.reviewed_at
+        from expert_service_expense_review r join expert_service_expense c on c.claim_id=r.claim_id
+        <include refid="claimScope"/> order by c.sequence_id,r.reviewed_at
+    </select>
+    <select id="checkedItems" resultType="com.ruoyi.expert.domain.ServiceFinance$CheckedItem">
+        select r.claim_id,r.review_stage,r.line_index,r.amount,r.evidence
+        from expert_service_expense_line_review r join expert_service_expense c on c.claim_id=r.claim_id
+        <include refid="claimScope"/> order by c.sequence_id,r.review_stage desc,r.line_index
+    </select>
+    <insert id="addLine">
+        insert into expert_service_expense_line(claim_id,line_index,code,amount,basis)
+        values(#{id},#{index},#{item.code},#{item.amount},#{item.basis})
+    </insert>
+    <insert id="addReview">
+        insert into expert_service_expense_review(claim_id,review_stage,reviewer,decision,amount,note,expected_payment_at)
+        values(#{id},#{stage},#{user},#{decision},#{amount},#{note},#{expected})
+    </insert>
+    <insert id="addLineReview">
+        insert into expert_service_expense_line_review(claim_id,review_stage,line_index,amount,evidence)
+        values(#{id},#{stage},#{line.index},#{line.amount},#{line.evidence})
+    </insert>
+    <insert id="linkClaim">
+        update expert_service_expense set member_id=#{member},settlement_kind=#{kind} where claim_id=#{id}
+    </insert>
+    <insert id="insertClaim">
+        insert into expert_service_expense (claim_id,order_id,beneficiary,applicant,standard_version,waiver,reason,
+               items,submitted,file_id,file_version,content_hash,status,approved)
+        values (#{id},#{orderId},#{beneficiary},#{user},#{version},#{input.waiver},#{input.reason},#{items},
+               #{total},#{input.fileId},#{input.fileVersion},#{input.contentHash},
+               <choose><when test="input.waiver">'WAIVED',0</when><otherwise>'PENDING',null</otherwise></choose>)
+    </insert>
+    <update id="closePendingWaiver">
+        update expert_service_expense set status=#{status},approved=#{amount}
+        where claim_id=#{id} and waiver=1 and status in ('PENDING','PRECHECKED')
+    </update>
+    <update id="reviewClaim">
+        update expert_service_expense set status=#{status},
+        <choose><when test="finalReview">final_reviewer=#{user},approved=#{amount},expected_payment_at=#{expectedPaymentAt}</when>
+                <otherwise>first_reviewer=#{user}</otherwise></choose>
+        where claim_id=#{id} and status=<choose><when test="finalReview">'PRECHECKED'</when><otherwise>'PENDING'</otherwise></choose>
+    </update>
+    <update id="applyReceipt">
+        update expert_service_expense set status=#{status},receipt_amount=#{amount},batch_no=#{receiptNo} where claim_id=#{id}
+    </update>
+    <insert id="addEvent">
+        insert into expert_service_expense_event (claim_id,event_type,operator_id,amount,note)
+        values (#{id},#{type},#{user},#{amount},#{note})
+    </insert>
+    <select id="events" resultType="com.ruoyi.expert.domain.ServiceFinance$Event">
+        select e.claim_id,e.event_type,e.operator_id,e.amount,e.note,e.event_time
+        from expert_service_expense_event e join expert_service_expense c on c.claim_id=e.claim_id
+        where c.order_id=#{orderId}
+        <if test="user != null">and (c.applicant=#{user} or c.beneficiary=#{user})</if>
+        order by e.event_id
+    </select>
+    <update id="setStatus">
+        update expert_service_order set expense_status=#{status},version=version+1,update_time=current_timestamp
+        where order_id=#{orderId}
+    </update>
+    <insert id="timeline">
+        insert into expert_service_timeline (order_id,stage_code,event_type,event_summary,operator_user_id,operator_name,event_time)
+        values (#{orderId},'FINANCE',#{type},#{note},#{user},#{name},current_timestamp)
+    </insert>
+</mapper>

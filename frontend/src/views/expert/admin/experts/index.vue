@@ -116,7 +116,7 @@
         </el-table-column>
         <el-table-column label="信誉分" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="Number(row.creditScore ?? 100) < 60 ? 'danger' : 'success'" size="small">
+            <el-tag :type="Number(row.creditScore ?? 100) < 70 ? 'danger' : 'success'" size="small">
               {{ row.creditScore ?? 100 }}
             </el-tag>
           </template>
@@ -273,7 +273,7 @@
           </el-col>
           <el-col :sm="12">
             <el-form-item label="职称职务">
-              <el-input v-model="profileForm.professionalTitle" maxlength="64" />
+              <ExpertTitleSelect v-model="profileForm.professionalTitle" />
             </el-form-item>
           </el-col>
           <el-col :sm="12">
@@ -311,7 +311,7 @@
                 <el-option label="正常接单" value="AVAILABLE" />
                 <el-option label="暂停接单" value="PAUSED" />
                 <el-option label="待认证（通过后自动开放）" value="PENDING_CERTIFICATION" disabled />
-                <el-option label="禁止接单（信誉低于阈值）" value="CREDIT_BLOCKED" />
+                <el-option v-if="profileForm.serviceStatus === 'CREDIT_BLOCKED'" label="禁止接单" value="CREDIT_BLOCKED" />
                 <el-option label="退出专家库" value="EXITED" />
               </el-select>
               <div v-if="serviceStatusLocked" class="status-lock-tip">
@@ -651,6 +651,7 @@ import Download from "@/plugins/download"
 import { getToken } from "@/utils/auth"
 import KnowledgeGraphSvg from "./KnowledgeGraphSvg.vue"
 import ExpertScheduleGantt from "@/components/ExpertScheduleGantt/index.vue"
+import ExpertTitleSelect from "@/components/ExpertTitleSelect/index.vue"
 import ExpertUnavailablePeriods from "@/components/ExpertUnavailablePeriods/index.vue"
 import ExpertVersionHistory from "@/components/ExpertVersionHistory/index.vue"
 

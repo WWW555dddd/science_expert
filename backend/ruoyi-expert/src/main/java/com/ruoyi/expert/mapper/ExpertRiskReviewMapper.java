@@ -29,4 +29,9 @@ public interface ExpertRiskReviewMapper
             @Param("reviewerId") Long reviewerId,
             @Param("reviewerName") String reviewerName,
             @Param("comment") String comment);
+
+    int cancelOpenServiceRatingRisks(@Param("ratingId") String ratingId,
+            @Param("reviewerId") Long reviewerId,
+            @Param("reviewerName") String reviewerName,
+            @Param("comment") String comment);
 }

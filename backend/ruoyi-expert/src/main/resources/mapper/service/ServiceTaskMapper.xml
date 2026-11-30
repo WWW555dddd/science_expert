@@ -1,0 +1,294 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+"http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.expert.mapper.ServiceTaskMapper">
+
+    <resultMap id="ServiceTaskResult" type="com.ruoyi.expert.domain.ServiceTask">
+        <id property="orderId" column="order_id" />
+        <result property="workOrderNo" column="work_order_no" />
+        <result property="sourceEventId" column="source_event_id" />
+        <result property="eventFingerprint" column="event_fingerprint" />
+        <result property="taskId" column="task_id" />
+        <result property="dispatchId" column="dispatch_id" />
+        <result property="scheduleId" column="schedule_id" />
+        <result property="divisionVersion" column="division_version" />
+        <result property="organizationId" column="organization_id" />
+        <result property="serviceType" column="service_type" />
+        <result property="serviceScope" column="service_scope" />
+        <result property="serviceLocation" column="service_location" />
+        <result property="plannedStart" column="planned_start" />
+        <result property="plannedEnd" column="planned_end" />
+        <result property="approvedBudget" column="approved_budget" />
+        <result property="executionStatus" column="execution_status" />
+        <result property="reportStatus" column="report_status" />
+        <result property="expenseStatus" column="expense_status" />
+        <result property="evaluationStatus" column="evaluation_status" />
+        <result property="version" column="version" />
+        <result property="createBy" column="create_by" />
+        <result property="createTime" column="create_time" />
+        <result property="updateTime" column="update_time" />
+        <result property="customerResultOnly" column="customer_result_only" />
+        <result property="settlementOnly" column="settlement_only" />
+        <result property="openIssueCount" column="open_issue_count" />
+        <result property="todoCount" column="todo_count" />
+    </resultMap>
+
+    <resultMap id="ServiceTaskMemberResult" type="com.ruoyi.expert.domain.ServiceTaskMember">
+        <id property="memberId" column="member_id" />
+        <result property="orderId" column="order_id" />
+        <result property="userId" column="user_id" />
+        <result property="expertId" column="expert_id" />
+        <result property="responsibility" column="responsibility" />
+        <result property="memberStatus" column="member_status" />
+        <result property="divisionVersion" column="division_version" />
+        <result property="joinedTime" column="joined_time" />
+        <result property="confirmedTime" column="confirmed_time" />
+    </resultMap>
+
+    <resultMap id="ServiceTaskNodeResult" type="com.ruoyi.expert.domain.ServiceTaskNode">
+        <id property="nodeId" column="node_id" />
+        <result property="orderId" column="order_id" />
+        <result property="nodeCode" column="node_code" />
+        <result property="nodeName" column="node_name" />
+        <result property="responsibleUserId" column="responsible_user_id" />
+        <result property="plannedEnd" column="planned_end" />
+        <result property="progressPercent" column="progress_percent" />
+        <result property="nodeStatus" column="node_status" />
+        <result property="latestSummary" column="latest_summary" />
+        <result property="version" column="version" />
+    </resultMap>
+
+    <resultMap id="ServiceMaterialResult" type="com.ruoyi.expert.domain.ServiceMaterialReference">
+        <id property="materialRefId" column="material_ref_id" />
+        <result property="orderId" column="order_id" />
+        <result property="nodeCode" column="node_code" />
+        <result property="fileId" column="file_id" />
+        <result property="fileVersion" column="file_version" />
+        <result property="contentHash" column="content_hash" />
+        <result property="submittedBy" column="submitted_by" />
+        <result property="submittedTime" column="submitted_time" />
+    </resultMap>
+
+    <sql id="taskColumns">
+        order_id, work_order_no, source_event_id, event_fingerprint, task_id,
+        dispatch_id, schedule_id, division_version, organization_id, service_type,
+        service_scope, service_location, planned_start, planned_end, approved_budget,
+        execution_status, report_status, expense_status, evaluation_status, version,
+        create_by, create_time, update_time
+    </sql>
+
+    <select id="selectOrganizationId" resultType="long">
+        select dept_id from sys_user where user_id = #{userId} and del_flag = '0' and status = '0'
+    </select>
+    <!-- External arrangements carry explicit members. Local reviewer privileges require per-task selection. -->
+    <sql id="appointedStaff">
+        ((m.responsibility != 'CUSTOMER' or not exists(
+            select 1 from expert_service_preparation p where p.order_id=m.order_id and p.customer_id != m.user_id))
+         and (m.responsibility not in ('FINANCE_REVIEWER','REPORT_REVIEWER','CREDIT_MANAGER')
+         or not exists(select 1 from expert_service_preparation p where p.order_id=m.order_id)
+         or exists(select 1 from expert_service_preparation p join expert_service_preparation_staff s on s.preparation_id=p.preparation_id
+             where p.order_id=m.order_id
+               and ((m.responsibility='FINANCE_REVIEWER' and m.user_id in (s.first_finance_id,s.second_finance_id))
+                 or (m.responsibility='REPORT_REVIEWER' and m.user_id=s.report_id)
+                 or (m.responsibility='CREDIT_MANAGER' and m.user_id=s.credit_id)))))
+    </sql>
+    <sql id="visibleOrders">
+        from expert_service_order o
+        join (
+            select m.order_id visible_order,
+                max(case when m.member_status='ACTIVE' and m.responsibility='CUSTOMER' then 1 else 0 end) active_customer,
+                max(case when m.member_status='ACTIVE' and m.responsibility!='CUSTOMER' then 1 else 0 end) active_other,
+                max(case when m.member_status='ACTIVE' and m.responsibility='BUSINESS' then 1 else 0 end) business
+            from expert_service_member m where m.user_id=#{userId} and m.member_status != 'AWAIT_SIGNATURE'
+                and ((m.member_status='ACTIVE' and <include refid="appointedStaff"/>) or m.responsibility in ('LEAD_EXPERT','COLLABORATOR'))
+            group by m.order_id
+        ) duty on duty.visible_order=o.order_id
+        where o.organization_id=#{org}
+        <if test="filter.keyword != null">
+            and (locate(#{filter.keyword},o.work_order_no)>0 or locate(#{filter.keyword},o.service_scope)>0)
+        </if>
+        <if test="filter.status != null">
+            and ((duty.active_other=1 and o.execution_status=#{filter.status})
+                 or (duty.active_customer=1 and duty.active_other=0 and
+                     case when o.report_status='APPROVED' then 'PUBLISHED' else 'WAIT_RESULT' end=#{filter.status}))
+        </if>
+        <if test="filter.serviceType != null">and o.service_type=#{filter.serviceType}</if>
+        <if test="filter.location != null">
+            and (locate(#{filter.location},o.service_location)>0 or exists (
+                select 1 from expert_service_preparation p
+                join expert_service_demand_location dl on dl.preparation_id=p.preparation_id
+                where p.order_id=o.order_id and dl.version=(
+                    select max(v.version) from expert_service_demand_version v where v.preparation_id=p.preparation_id
+                ) and (locate(#{filter.location},dl.area_path)>0 or locate(#{filter.location},dl.address)>0)
+            ))
+        </if>
+        <if test="filter.fromDate != null">and o.create_time &gt;= #{filter.fromDate}</if>
+        <if test="filter.toDate != null">and o.create_time &lt; date_add(#{filter.toDate},interval 1 day)</if>
+    </sql>
+    <!-- PageHelper's explicit count avoids parsing the access checks and per-user projections on each request. -->
+    <select id="selectVisible_COUNT" resultType="long">
+        select count(*) <include refid="visibleOrders"/>
+    </select>
+    <select id="selectVisible" resultMap="ServiceTaskResult">
+        select <include refid="taskColumns"/>,
+            case when duty.active_customer=1 and duty.active_other=0 then 1 else 0 end customer_result_only,
+            case when duty.active_customer=0 and duty.active_other=0 then 1 else 0 end settlement_only,
+            (select count(*) from expert_service_issue i where i.order_id=o.order_id
+                and (i.applicant_id=#{userId} or duty.business=1)
+                and i.issue_status in ('PENDING','CONTACTED','PAUSED','REPLACING','RESUME_PENDING','AWAITING_ADJUSTMENT')) open_issue_count,
+            (select count(*) from expert_service_notice n where n.user_id=#{userId} and n.organization_id=o.organization_id
+                and n.subject_type='ORDER' and n.subject_id=o.order_id
+                and n.notice_kind='ACTION' and n.state='OPEN') todo_count
+        <include refid="visibleOrders"/>
+        order by o.create_time desc,o.order_id desc
+    </select>
+    <select id="lockOrder" resultType="string">
+        select order_id from expert_service_order where order_id = #{orderId} for update
+    </select>
+    <update id="confirmMember">
+        update expert_service_member set confirmed_time = current_timestamp
+        where order_id = #{orderId} and user_id = #{userId} and member_status = 'ACTIVE'
+        and responsibility in ('LEAD_EXPERT','COLLABORATOR') and confirmed_time is null
+    </update>
+    <select id="confirmed" resultType="int">
+        select count(*) from expert_service_member where order_id = #{orderId}
+        and user_id = #{userId} and member_status = 'ACTIVE' and confirmed_time is not null
+    </select>
+
+    <select id="selectById" resultMap="ServiceTaskResult">
+        select <include refid="taskColumns" />
+        from expert_service_order
+        where order_id = #{orderId}
+    </select>
+
+    <select id="selectBySourceEventId" resultMap="ServiceTaskResult">
+        select <include refid="taskColumns" />
+        from expert_service_order
+        where source_event_id = #{sourceEventId}
+    </select>
+
+    <insert id="insertOrder" parameterType="com.ruoyi.expert.domain.ServiceTask">
+        insert into expert_service_order (
+            order_id, work_order_no, source_event_id, event_fingerprint, task_id,
+            dispatch_id, schedule_id, division_version, organization_id, service_type,
+            service_scope, service_location, planned_start, planned_end, approved_budget,
+            execution_status, report_status, expense_status, evaluation_status, version,
+            create_by, create_time, update_time
+        ) values (
+            #{orderId}, #{workOrderNo}, #{sourceEventId}, #{eventFingerprint}, #{taskId},
+            #{dispatchId}, #{scheduleId}, #{divisionVersion}, #{organizationId}, #{serviceType},
+            #{serviceScope}, #{serviceLocation}, #{plannedStart}, #{plannedEnd}, #{approvedBudget},
+            #{executionStatus}, #{reportStatus}, #{expenseStatus}, #{evaluationStatus}, #{version},
+            #{createBy}, #{createTime}, #{updateTime}
+        ) on duplicate key update order_id = order_id
+    </insert>
+
+    <insert id="insertMember" parameterType="com.ruoyi.expert.domain.ServiceTaskMember"
+            useGeneratedKeys="true" keyProperty="memberId">
+        insert into expert_service_member (
+            order_id, user_id, expert_id, responsibility, member_status,
+            division_version, joined_time
+        ) values (
+            #{orderId}, #{userId}, #{expertId}, #{responsibility}, #{memberStatus},
+            #{divisionVersion}, #{joinedTime}
+        )
+    </insert>
+
+    <select id="selectMembers" resultMap="ServiceTaskMemberResult">
+        select member_id, order_id, user_id, expert_id, responsibility,
+               case when m.member_status='ACTIVE' and not <include refid="appointedStaff"/> then 'UNASSIGNED' else m.member_status end member_status,
+               division_version, joined_time, confirmed_time
+        from expert_service_member m
+        where m.order_id = #{orderId}
+        order by member_id
+    </select>
+
+    <select id="selectMemberNames" resultType="com.ruoyi.expert.domain.ServiceTaskMember">
+        select user_id as userId, coalesce(nullif(trim(nick_name), ''), user_name) as displayName
+        from sys_user where del_flag='0' and user_id in
+        <foreach collection="userIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+
+    <select id="selectNodes" resultMap="ServiceTaskNodeResult">
+        select n.node_id,n.order_id,n.node_code,n.node_name,n.responsible_user_id,
+               n.planned_end,n.progress_percent,n.node_status,n.latest_summary,n.version
+        from expert_service_node n
+        left join expert_service_node_plan p on p.order_id=n.order_id
+        left join expert_service_node_template t on t.template_version=p.template_version and t.node_code=n.node_code
+        where n.order_id=#{orderId} and n.node_status != 'CANCELLED'
+        order by t.step_no,n.node_id
+    </select>
+
+    <select id="selectNode" resultMap="ServiceTaskNodeResult">
+        select node_id, order_id, node_code, node_name, responsible_user_id,
+               planned_end, progress_percent, node_status, latest_summary, version
+        from expert_service_node
+        where order_id = #{orderId} and node_code = #{nodeCode} and node_status != 'CANCELLED'
+    </select>
+
+    <update id="updateNodeProgress">
+        update expert_service_node
+        set progress_percent = #{progressPercent}, node_status = #{nodeStatus},
+            latest_summary = #{latestSummary}, version = version + 1
+        where order_id = #{orderId} and node_code = #{nodeCode} and version = #{version}
+    </update>
+
+    <select id="countIncompleteNodes" resultType="int">
+        select count(1)
+        from expert_service_node
+        where order_id = #{orderId} and node_status not in ('COMPLETED','CANCELLED')
+    </select>
+
+    <select id="latestResultDecision" resultType="string">
+        select decision from expert_service_result_decision where order_id = #{orderId}
+        order by decision_id desc limit 1
+    </select>
+    <select id="countPendingBudgets" resultType="int">
+        select count(*) from expert_service_budget where order_id = #{orderId} and status = 'PENDING'
+    </select>
+    <select id="countOpenCases" resultType="int">
+        select count(*) from expert_service_coordination where order_id = #{orderId}
+        and case_status in ('VERIFIED','REQUESTED','PROPOSED','CONFIRMING','STALE','CANCEL_PENDING')
+    </select>
+
+    <insert id="insertMaterial" parameterType="com.ruoyi.expert.domain.ServiceMaterialReference"
+            useGeneratedKeys="true" keyProperty="materialRefId">
+        insert into expert_service_file_ref (order_id,node_code,file_id,linked_by,linked_at)
+        values (#{orderId},#{nodeCode},#{fileId},#{submittedBy},#{submittedTime})
+    </insert>
+
+    <select id="selectMaterials" resultMap="ServiceMaterialResult">
+        select material_ref_id, order_id, node_code, file_id, file_version,
+               content_hash, submitted_by, submitted_time
+        from expert_service_material_ref
+        where order_id = #{orderId}
+        order by material_ref_id
+    </select>
+
+    <update id="updateExecutionStatus">
+        update expert_service_order
+        set execution_status = #{executionStatus}, version = version + 1,
+            update_time = current_timestamp
+        where order_id = #{orderId}
+    </update>
+
+    <insert id="insertTimeline">
+        insert into expert_service_timeline (
+            order_id, stage_code, event_type, event_summary,
+            operator_user_id, operator_name, event_time
+        ) values (
+            #{orderId}, #{stageCode}, #{eventType}, #{eventSummary},
+            #{operatorUserId}, #{operatorName}, current_timestamp
+        )
+    </insert>
+
+    <select id="selectTimeline" resultType="map">
+        select timeline_id timelineId, stage_code stageCode, event_type eventType,
+               event_summary eventSummary, operator_user_id operatorUserId,
+               operator_name operatorName, event_time eventTime
+        from expert_service_timeline
+        where order_id = #{orderId}
+        order by timeline_id
+    </select>
+</mapper>

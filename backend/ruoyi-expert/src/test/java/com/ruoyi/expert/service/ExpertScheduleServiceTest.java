@@ -39,7 +39,6 @@ class ExpertScheduleServiceTest
         schedule.setStartTime("09:30");
         schedule.setEndTime("12:00");
         schedule.setServiceMode("BOTH");
-        schedule.setWeeklyCapacity(3);
         schedule.setEffectiveFrom("2026-11-17");
         when(platformMapper.selectProfileByUserIdForUpdate(8L)).thenReturn(profile);
         when(certificationService.profileStatusAfterReview(8L)).thenReturn("PENDING_REVIEW");

@@ -46,7 +46,7 @@
                </template>
                <el-tabs v-model="selectedTab">
                   <el-tab-pane label="基本资料" name="userinfo">
-                     <userInfo :user="state.user" />
+                     <userInfo :user="state.user" @saved="value => state.user = { ...state.user, ...value }" />
                   </el-tab-pane>
                   <el-tab-pane label="修改密码" name="resetPwd">
                      <resetPwd />

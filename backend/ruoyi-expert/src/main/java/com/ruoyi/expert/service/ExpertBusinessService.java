@@ -14,7 +14,6 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.common.utils.StringUtils;
-import com.ruoyi.expert.domain.ExpertEligibilityRequest;
 import com.ruoyi.expert.domain.ExpertProfile;
 import com.ruoyi.expert.domain.ExpertSchedule;
 import com.ruoyi.expert.mapper.ExpertBusinessMapper;
@@ -31,9 +30,6 @@ public class ExpertBusinessService
 
     @Autowired
     private ExpertPlatformMapper platformMapper;
-
-    @Autowired
-    private ExpertOpenApiService openApiService;
 
     @Autowired
     private ExpertDimensionViewService dimensionViewService;
@@ -88,73 +84,14 @@ public class ExpertBusinessService
         result.put("publishedProfile", profileSnapshot.get("profile"));
         result.put("dimensions", dimensions);
         result.put("schedules", schedules);
+        result.put("occupancyPeriods",
+                businessMapper.selectServiceOrderOccupancy(userId, null, null));
         result.put("conflict", conflictView(
                 businessMapper.selectLatestConflictDisclosure(userId),
                 conflictDimensions));
         result.put("notice",
                 "该页面仅供业务查询，不提供专家档案、时间、画像或利益冲突声明的修改入口。");
         return result;
-    }
-
-    @Transactional(readOnly = true)
-    public Map<String, Object> checkTaskEligibility(ExpertEligibilityRequest request)
-    {
-        ExpertProfile profile = platformMapper.selectProfileByUserId(request.getUserId());
-        ensureEffectiveProfile(profile);
-        return openApiService.checkEligibility(request);
-    }
-
-    @Transactional(readOnly = true)
-    public void ensureAcceptanceRequestEligible(ExpertEligibilityRequest request)
-    {
-        Map<String, Object> result = checkTaskEligibility(request);
-        if (ExpertOpenApiService.INELIGIBLE.equals(result.get("decision")))
-        {
-            throw new ServiceException("本次业务核验未通过，不能发起专家接单");
-        }
-    }
-
-    @Transactional(readOnly = true)
-    public List<Map<String, Object>> occupancySnapshots(Long userId,
-            String serviceStart, String serviceEnd)
-    {
-        ExpertProfile profile = platformMapper.selectProfileByUserId(userId);
-        ensureEffectiveProfile(profile);
-        if (StringUtils.isEmpty(serviceStart) || StringUtils.isEmpty(serviceEnd))
-        {
-            throw new ServiceException("占用查询开始和结束时间不能为空");
-        }
-        List<Map<String, Object>> snapshots = businessMapper.selectOccupancySnapshots(
-                        userId, serviceStart.trim(), serviceEnd.trim())
-                .stream()
-                .filter(item -> item.get("externalTaskId") instanceof String taskId
-                        && StringUtils.isNotEmpty(taskId))
-                .toList();
-        return latestOccupancyByTaskTime(snapshots);
-    }
-
-    private static List<Map<String, Object>> latestOccupancyByTaskTime(
-            List<Map<String, Object>> snapshots)
-    {
-        Map<String, Map<String, Object>> latestByTask = new LinkedHashMap<>();
-        for (Map<String, Object> snapshot : snapshots)
-        {
-            String key = snapshot.get("externalTaskId") + "\u0001"
-                    + snapshot.get("serviceStart") + "\u0001"
-                    + snapshot.get("serviceEnd");
-            Map<String, Object> current = latestByTask.get(key);
-            if (current == null || contextId(snapshot) >= contextId(current))
-            {
-                latestByTask.put(key, snapshot);
-            }
-        }
-        return new ArrayList<>(latestByTask.values());
-    }
-
-    private static long contextId(Map<String, Object> snapshot)
-    {
-        Object value = snapshot.get("contextId");
-        return value instanceof Number number ? number.longValue() : 0L;
     }
 
     private static void ensureEffectiveProfile(ExpertProfile profile)
@@ -208,7 +145,7 @@ public class ExpertBusinessService
             Map<String, Object> declaration, List<Map<String, Object>> dimensions)
     {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("taskLevelRequired", true);
+        result.put("taskLevelRequired", false);
         if (declaration == null)
         {
             result.put("declaration", Map.of("status", "NOT_FOUND"));
@@ -222,10 +159,10 @@ public class ExpertBusinessService
         }
         result.put("dimensions", dimensions);
         result.put("message", declaration == null
-                ? "未找到已审核通过的利益冲突说明；具体任务仍需进行任务级核验。"
+                ? "未找到已审核通过的利益冲突说明，仅供资料查询。"
                 : "EXPIRED".equals(((Map<?, ?>) result.get("declaration")).get("validityStatus"))
-                ? "最近一份利益冲突说明已过期；具体任务必须重新核验。"
-                : "利益冲突说明已审核通过；具体任务仍需结合任务相对方进行核验。");
+                ? "最近一份利益冲突说明已过期，仅供资料查询。"
+                : "利益冲突说明已审核通过，仅供资料查询。");
         return result;
     }
 

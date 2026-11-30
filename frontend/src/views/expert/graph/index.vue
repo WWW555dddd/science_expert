@@ -56,14 +56,81 @@
         </div>
       </el-card>
     </div>
+
+    <el-card shadow="never" class="feedback-card">
+      <template #header>
+        <div class="feedback-head">
+          <div>
+            <strong>工单履约评价</strong>
+            <span>当前登录机构内，与本专家有关的有效评价，按工单归集。</span>
+          </div>
+          <el-button icon="Refresh" :loading="feedbackLoading" @click="loadFeedback">刷新</el-button>
+        </div>
+      </template>
+      <div v-loading="feedbackLoading">
+        <el-empty
+          v-if="!feedback.orders?.length"
+          description="暂无已生效的工单评价"
+          :image-size="70"
+        />
+        <el-card
+          v-for="order in feedback.orders || []"
+          v-else
+          :key="order.orderId"
+          shadow="never"
+          class="order-card"
+        >
+          <template #header>
+            <div class="feedback-head">
+              <div>
+                <strong>工单 {{ order.orderId }}</strong>
+                <span>{{ order.ratings?.length || 0 }} 条评价</span>
+              </div>
+              <div class="order-tags">
+                <el-tag :type="order.creditDelta < 0 ? 'danger' : 'success'" size="small">
+                  本单积分 {{ signed(order.creditDelta) }}
+                </el-tag>
+                <el-tag v-if="order.warnings" type="warning" size="small">
+                  {{ order.warnings }} 条低分预警
+                </el-tag>
+              </div>
+            </div>
+          </template>
+          <div v-for="rating in order.ratings || []" :key="rating.ratingId" class="rating-row">
+            <div class="rating-top">
+              <div>
+                <el-tag size="small" effect="plain">{{ dutyText(rating.duty) }}</el-tag>
+                <strong>综合 {{ rating.overallStars }} 星</strong>
+                <el-tag v-if="rating.lowScoreWarning" type="danger" size="small">低分预警</el-tag>
+              </div>
+              <span>{{ formatDateTime(rating.reviewedAt) }}</span>
+            </div>
+            <div class="rating-scores">
+              <span>{{ rating.firstDimension }}：{{ rating.firstScore }} 星</span>
+              <span>{{ rating.secondDimension }}：{{ rating.secondScore }} 星</span>
+              <span>积分 {{ signed(rating.creditDelta) }}</span>
+            </div>
+            <p>{{ rating.grounds || "评价人未填写文字依据" }}</p>
+            <small>{{ rating.ruleVersion || "历史评价" }} · {{ rating.ratingId }}</small>
+          </div>
+        </el-card>
+      </div>
+    </el-card>
   </div>
 </template>
 
 <script setup name="ExpertGraph">
-import { getExpertGraph } from "@/api/expert/platform"
+import {
+  getExpertGraph,
+  getServiceProfileFeedback
+} from "@/api/expert/platform"
+import useUserStore from "@/store/modules/user"
 
+const userStore = useUserStore()
 const loading = ref(false)
+const feedbackLoading = ref(false)
 const graph = ref({ dimensions: [] })
+const feedback = ref({ orders: [] })
 const dimensions = computed(() => graph.value.dimensions || [])
 const graphTagType = computed(() => ({
   APPROVED: "success",
@@ -136,6 +203,40 @@ function dimensionTooltip(dimension) {
   return definition + (dimension.evidence || "暂无可追溯证据")
 }
 
+function loadFeedback() {
+  if (!userStore.id) return
+  feedbackLoading.value = true
+  getServiceProfileFeedback(userStore.id)
+    .then(res => {
+      feedback.value = res.data || { orders: [] }
+    })
+    .catch(() => {
+      feedback.value = { orders: [] }
+    })
+    .finally(() => {
+      feedbackLoading.value = false
+    })
+}
+
+function dutyText(value) {
+  return {
+    CUSTOMER: "需求方",
+    BUSINESS: "业务经办人",
+    REPORT_REVIEWER: "报告复核人",
+    LEAD_EXPERT: "牵头专家",
+    COLLABORATOR: "协作专家"
+  }[value] || value || "评价人"
+}
+
+function signed(value) {
+  const number = Number(value || 0)
+  return number > 0 ? `+${number}` : String(number)
+}
+
+function formatDateTime(value) {
+  return value ? String(value).replace("T", " ").slice(0, 16) : "-"
+}
+
 function loadGraph() {
   loading.value = true
   getExpertGraph()
@@ -148,6 +249,7 @@ function loadGraph() {
 }
 
 loadGraph()
+loadFeedback()
 </script>
 
 <style scoped lang="scss">
@@ -226,5 +328,60 @@ loadGraph()
   .dimension-groups {
     grid-template-columns: 1fr;
   }
+}
+.feedback-card {
+  margin-top: 16px;
+}
+.feedback-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  span {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+}
+.order-tags {
+  display: flex;
+  gap: 6px;
+}
+.order-card {
+  margin-top: 12px;
+}
+.rating-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  &:last-child {
+    border-bottom: 0;
+  }
+  p {
+    margin: 10px 0;
+    color: #334b5d;
+    line-height: 1.7;
+  }
+  small {
+    color: var(--el-text-color-secondary);
+  }
+}
+.rating-top,
+.rating-scores {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rating-top {
+  justify-content: space-between;
+}
+.rating-scores {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 </style>

@@ -23,6 +23,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="sourceSystem" column="source_system"/>
         <result property="sourceKind" column="source_kind"/>
         <result property="occurredAt" column="occurred_at"/>
+        <result property="creditDelta" column="credit_delta"/>
         <result property="createTime" column="create_time"/>
         <result property="resolvedTime" column="resolved_time"/>
     </resultMap>
@@ -31,7 +32,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         r.risk_id, r.evidence_id, r.source_event_id, r.expert_user_id, p.real_name,
         r.risk_type, r.severity, r.title, r.summary, r.status,
         r.reviewer_id, r.reviewer_name, r.review_comment, r.version,
-        r.source_system, r.source_kind, r.occurred_at,
+        r.source_system, r.source_kind, r.occurred_at, r.credit_delta,
                r.create_time, r.resolved_time, coalesce(p.credit_score, 100) credit_score
     </sql>
 
@@ -39,12 +40,12 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
             useGeneratedKeys="true" keyProperty="riskId">
         insert into expert_risk_review
             (evidence_id, source_event_id, expert_user_id, risk_type, severity,
-             title, summary, status, source_system, source_kind, occurred_at,
+             title, summary, status, source_system, source_kind, occurred_at, credit_delta,
              version, create_time, update_time)
         values
             (#{evidenceId}, #{sourceEventId}, #{userId}, #{riskType}, #{severity},
              #{title}, #{summary}, 'OPEN', #{sourceSystem}, #{sourceKind},
-             #{occurredAt}, 0, sysdate(), sysdate())
+             #{occurredAt}, #{creditDelta,jdbcType=INTEGER}, 0, sysdate(), sysdate())
     </insert>
 
     <select id="selectById" resultMap="RiskReviewResult">
@@ -105,5 +106,20 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where risk_id = #{riskId}
           and status = 'OPEN'
           and version = #{version}
+    </update>
+
+    <update id="cancelOpenServiceRatingRisks">
+        update expert_risk_review
+        set status = 'CANCELLED',
+            reviewer_id = #{reviewerId,jdbcType=BIGINT},
+            reviewer_name = #{reviewerName,jdbcType=VARCHAR},
+            review_comment = #{comment,jdbcType=VARCHAR},
+            version = version + 1,
+            resolved_time = sysdate(),
+            update_time = sysdate()
+        where source_event_id = #{ratingId}
+          and risk_type = 'LOW_EVALUATION'
+          and source_system = 'service-feedback'
+          and status = 'OPEN'
     </update>
 </mapper>

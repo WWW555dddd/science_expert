@@ -109,7 +109,17 @@ public class ExpertProfile extends BaseEntity
 
     public void setProfessionalTitle(String professionalTitle)
     {
-        this.professionalTitle = trim(professionalTitle);
+        this.professionalTitle = normalizeProfessionalTitle(professionalTitle);
+    }
+
+    public static String normalizeProfessionalTitle(String title)
+    {
+        String value = trim(title);
+        return switch (value) {
+            case "副高级" -> "副高";
+            case "正高级" -> "正高";
+            case null, default -> value;
+        };
     }
 
     @Size(max = 255, message = "专业方向不能超过255个字符")

@@ -55,29 +55,24 @@ class ExpertWorkspaceServiceTest
     private ExpertWorkspaceService workspaceService;
 
     @Test
-    void returnsLatestTaskOccupancyForPersonalCalendar()
+    void returnsCurrentServiceOrderOccupancyForPersonalCalendar()
     {
-        Map<String, Object> free = Map.of(
-                "contextId", 1L,
-                "externalTaskId", "TASK-001",
-                "serviceStart", "2026-12-07 07:30:00",
-                "serviceEnd", "2026-12-07 09:30:00",
-                "occupancyStatus", "FREE");
         Map<String, Object> occupied = Map.of(
-                "contextId", 2L,
-                "externalTaskId", "TASK-001",
-                "serviceStart", "2026-12-07 07:30:00",
-                "serviceEnd", "2026-12-07 09:30:00",
-                "occupancyStatus", "OCCUPIED");
-        when(businessMapper.selectOccupancySnapshots(
+                "orderId", "ORDER-001",
+                "workOrderNo", "SERVICE-001",
+                "serviceStart", "2026-12-07T07:30:00",
+                "serviceEnd", "2026-12-07T09:30:00",
+                "executionStatus", "IN_PROGRESS",
+                "responsibility", "LEAD_EXPERT");
+        when(businessMapper.selectServiceOrderOccupancy(
                 5L, "2026-12-01 00:00:00", "2026-12-31 23:59:59"))
-                .thenReturn(List.of(free, occupied));
+                .thenReturn(List.of(occupied));
 
         List<Map<String, Object>> result = workspaceService.getOccupancyPeriods(
                 5L, "2026-12-01 00:00:00", "2026-12-31 23:59:59");
 
         assertEquals(1, result.size());
-        assertEquals("OCCUPIED", result.get(0).get("occupancyStatus"));
+        assertEquals("SERVICE-001", result.get(0).get("workOrderNo"));
     }
 
     @Test

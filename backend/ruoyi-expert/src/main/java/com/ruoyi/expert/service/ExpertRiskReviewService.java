@@ -20,8 +20,10 @@ import com.ruoyi.expert.domain.ExpertRiskEventRequest;
 import com.ruoyi.expert.domain.ExpertRiskReview;
 import com.ruoyi.expert.domain.ExpertRiskReviewAction;
 import com.ruoyi.expert.domain.ExpertServiceEvidence;
+import com.ruoyi.expert.domain.ServiceFeedback.ProfileRating;
 import com.ruoyi.expert.mapper.ExpertPlatformMapper;
 import com.ruoyi.expert.mapper.ExpertRiskReviewMapper;
+import com.ruoyi.expert.mapper.ServiceFeedbackMapper;
 
 /**
  * 投诉、低评价和信用预警的审核。
@@ -34,6 +36,8 @@ public class ExpertRiskReviewService
     private static final Set<String> RISK_TYPES = Set.of(
             "COMPLAINT", "LOW_EVALUATION", "CREDIT_WARNING");
     private static final Set<String> SEVERITIES = Set.of("LOW", "MEDIUM", "HIGH");
+    private static final Set<String> EFFECTIVE_RATING_STATUSES =
+            Set.of("APPROVED", "APPEALED", "UPHELD");
     private static final List<String> NEGATIVE_TERMS = List.of(
             "投诉", "不满意", "逾期", "延期", "违规", "失职", "信用风险",
             "负面", "差评", "争议");
@@ -46,6 +50,9 @@ public class ExpertRiskReviewService
 
     @Autowired
     private ExpertCreditService creditService;
+
+    @Autowired
+    private ServiceFeedbackMapper feedbackMapper;
 
     @Transactional
     public ExpertRiskReview createFromEvidence(ExpertServiceEvidence evidence)
@@ -70,6 +77,38 @@ public class ExpertRiskReviewService
         risk.setEvidenceId(evidence.getEvidenceId());
         riskMapper.insertRisk(risk);
         return risk;
+    }
+
+    @Transactional
+    public ExpertRiskReview createFromServiceRating(Long userId,
+            ProfileRating rating)
+    {
+        if (rating == null || !rating.lowScoreWarning())
+        {
+            return null;
+        }
+        ExpertRiskReview existing = riskMapper.selectBySource(
+                rating.ratingId(), "LOW_EVALUATION");
+        if (existing != null)
+        {
+            return existing;
+        }
+        String summary = String.join("",
+                "工单 ", safe(rating.orderId()), " 的工单评价触发低分预警；",
+                "职责 ", safe(rating.duty()), "；",
+                safe(rating.firstDimension()), " ", safe(rating.firstScore()), " 星，",
+                safe(rating.secondDimension()), " ", safe(rating.secondScore()), " 星。依据：",
+                safe(rating.grounds()));
+        ExpertRiskReview risk = baseRisk(userId, "LOW_EVALUATION",
+                rating.ratingId(), "工单评价低分预警", summary,
+                rating.reviewedAt() == null ? null : rating.reviewedAt()
+                        .format(DATETIME_FORMAT),
+                "service-feedback", "EXTERNAL");
+        risk.setCreditDelta(rating.creditDelta());
+        risk.setSeverity(rating.getOverallStars() <= 1.5
+                ? "HIGH" : "MEDIUM");
+        riskMapper.insertRisk(risk);
+        return riskMapper.selectById(risk.getRiskId());
     }
 
     @Transactional
@@ -157,6 +196,10 @@ public class ExpertRiskReviewService
         {
             throw new ServiceException("风险预警已被处理，请刷新后重试");
         }
+        if ("ACKNOWLEDGE".equals(operation))
+        {
+            validateSourceRating(risk);
+        }
         String status = "ACKNOWLEDGE".equals(operation)
                 ? "ACKNOWLEDGED" : "DISMISSED";
         if (riskMapper.resolveRisk(riskId, status, action.getVersion(),
@@ -171,6 +214,38 @@ public class ExpertRiskReviewService
             result.put("creditChange", creditService.deductForRisk(risk, reviewer));
         }
         return result;
+    }
+
+    @Transactional
+    public int cancelOpenForRevokedRating(String ratingId, Long reviewerId,
+            String reviewerName, String grounds)
+    {
+        String comment = "来源工单评价申诉成立，评价已撤销";
+        if (StringUtils.isNotEmpty(grounds))
+        {
+            comment += "；申诉处理依据：" + grounds.strip();
+        }
+        return riskMapper.cancelOpenServiceRatingRisks(
+                ratingId, reviewerId, reviewerName, comment);
+    }
+
+    private void validateSourceRating(ExpertRiskReview risk)
+    {
+        if (!"LOW_EVALUATION".equals(risk.getRiskType())
+                || !"service-feedback".equals(risk.getSourceSystem()))
+        {
+            return;
+        }
+        String status = upper(feedbackMapper.selectRatingStatusForUpdate(
+                risk.getSourceEventId()));
+        if ("OVERTURNED".equals(status))
+        {
+            throw new ServiceException("原工单评价已撤销，不能确认并扣分，请忽略该风险预警");
+        }
+        if (!EFFECTIVE_RATING_STATUSES.contains(status))
+        {
+            throw new ServiceException("原工单评价当前无效，不能确认并扣分，请刷新后重试");
+        }
     }
 
     private ExpertRiskReview baseRisk(Long userId, String riskType,
@@ -261,8 +336,9 @@ public class ExpertRiskReviewService
         return value == null ? null : value.trim().toUpperCase(Locale.ROOT);
     }
 
-    private static String safe(String value)
+    private static String safe(Object value)
     {
-        return value == null ? "" : value;
+        return value == null ? "" : String.valueOf(value);
     }
+
 }

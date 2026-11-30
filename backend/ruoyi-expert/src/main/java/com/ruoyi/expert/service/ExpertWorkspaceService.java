@@ -40,6 +40,9 @@ public class ExpertWorkspaceService
     private ExpertPlatformMapper platformMapper;
 
     @Autowired
+    private ServiceQuoteService quotes;
+
+    @Autowired
     private ExpertIngestService ingestService;
 
     @Autowired
@@ -109,6 +112,7 @@ public class ExpertWorkspaceService
         {
             throw new ServiceException("专家档案已被其他操作更新，请刷新后重新编辑");
         }
+        quotes.validateProfileTitle(profile, existing);
         profile.setUserId(userId);
         profile.setCreateBy(username);
         profile.setUpdateBy(username);
@@ -143,33 +147,10 @@ public class ExpertWorkspaceService
         {
             throw new ServiceException("任务占用查询时间范围不正确");
         }
-        List<Map<String, Object>> snapshots = businessMapper.selectOccupancySnapshots(
-                        userId,
-                        start.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
-                        end.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
-                .stream()
-                .filter(item -> item.get("externalTaskId") instanceof String taskId
-                        && StringUtils.isNotEmpty(taskId))
-                .toList();
-        Map<String, Map<String, Object>> latestByTask = new LinkedHashMap<>();
-        for (Map<String, Object> snapshot : snapshots)
-        {
-            String key = snapshot.get("externalTaskId") + "\u0001"
-                    + snapshot.get("serviceStart") + "\u0001"
-                    + snapshot.get("serviceEnd");
-            Map<String, Object> current = latestByTask.get(key);
-            if (current == null || contextId(snapshot) >= contextId(current))
-            {
-                latestByTask.put(key, snapshot);
-            }
-        }
-        return new java.util.ArrayList<>(latestByTask.values());
-    }
-
-    private static long contextId(Map<String, Object> snapshot)
-    {
-        Object value = snapshot.get("contextId");
-        return value instanceof Number number ? number.longValue() : 0L;
+        return businessMapper.selectServiceOrderOccupancy(
+                userId,
+                start.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                end.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
     }
 
     @Transactional
@@ -201,10 +182,6 @@ public class ExpertWorkspaceService
             if (StringUtils.isEmpty(schedule.getServiceMode()))
             {
                 schedule.setServiceMode("REMOTE");
-            }
-            if (schedule.getWeeklyCapacity() == null || schedule.getWeeklyCapacity() < 1)
-            {
-                schedule.setWeeklyCapacity(1);
             }
         }
         platformMapper.deleteScheduleByUserId(userId);
@@ -652,6 +629,10 @@ public class ExpertWorkspaceService
     @Transactional
     public ExpertStatusRequest submitStatusChange(ExpertStatusChange change, Long userId, String username)
     {
+        if ("CREDIT_BLOCKED".equals(change.getServiceStatus()))
+        {
+            throw new ServiceException("专家不能自行申请禁止接单，该状态只能由信誉规则生成申请并经审核生效");
+        }
         if (!SERVICE_STATUSES.contains(change.getServiceStatus()))
         {
             throw new ServiceException("不支持的接单状态");
@@ -750,6 +731,10 @@ public class ExpertWorkspaceService
         if (!"PENDING".equals(request.getRequestStatus()))
         {
             throw new ServiceException("该专家状态申请已经处理，不能撤销");
+        }
+        if ("CREDIT_BLOCKED".equals(request.getTargetStatus()))
+        {
+            throw new ServiceException("系统生成的禁止接单申请不能由专家撤销");
         }
         int expectedVersion = version == null ? request.getVersion() : version;
         if (!Integer.valueOf(expectedVersion).equals(request.getVersion()))

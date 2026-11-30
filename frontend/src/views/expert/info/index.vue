@@ -154,7 +154,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="职称职务" prop="professionalTitle">
-              <el-input v-model="form.professionalTitle" placeholder="请输入职称职务" maxlength="64" />
+              <ExpertTitleSelect v-model="form.professionalTitle" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -232,6 +232,7 @@
 </template>
 
 <script setup name="ExpertInfo">
+import ExpertTitleSelect from "@/components/ExpertTitleSelect/index.vue"
 import { addExpertInfo, delExpertInfo, getExpertInfo, listExpertInfo, updateExpertInfo } from "@/api/expert/info"
 
 const { proxy } = getCurrentInstance()

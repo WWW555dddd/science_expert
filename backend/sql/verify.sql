@@ -24,7 +24,7 @@ WHERE user_id = @uid;
 
 -- 3. 可服务时间表
 SELECT schedule_id, weekday, start_time, end_time, service_mode,
-       weekly_capacity, effective_from
+       effective_from
 FROM expert_schedule
 WHERE user_id = @uid
 ORDER BY weekday, start_time;
@@ -123,6 +123,19 @@ SELECT s.run_id, s.step_no, s.tool_name, s.step_status,
 FROM expert_agent_step s
 ORDER BY s.run_id DESC, s.step_no
 LIMIT 50;
+
+-- 18. 当前机构内的有效工单评价
+SELECT o.organization_id, o.order_id, e.rating_id, e.target_user,
+       e.duty, e.first_dimension_code, e.first_score,
+       e.second_dimension_code, e.second_score,
+       c.delta AS credit_delta, c.warning, c.created_time AS reviewed_at
+FROM expert_service_evaluation e
+JOIN expert_service_order o ON o.order_id = e.order_id
+LEFT JOIN expert_service_credit_entry c
+  ON c.rating_id = e.rating_id AND c.kind = 'REVIEW_APPROVED'
+WHERE e.target_user = @uid
+  AND e.rating_status IN ('APPROVED', 'APPEALED', 'UPHELD')
+ORDER BY o.order_id, c.created_time;
 
 -- 10. 分角度认证状态
 SELECT a.category_code, a.angle_name, a.required_flag,

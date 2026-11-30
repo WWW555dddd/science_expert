@@ -2,6 +2,8 @@ package com.ruoyi.expert.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import java.util.Map;
@@ -15,6 +17,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.ruoyi.common.core.domain.model.LoginUser;
 import com.ruoyi.expert.domain.ExpertProfile;
 import com.ruoyi.expert.domain.ExpertRiskReview;
+import com.ruoyi.expert.domain.ExpertStatusRequest;
 import com.ruoyi.expert.mapper.ExpertPlatformMapper;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,7 +43,7 @@ class ExpertCreditServiceTest
     }
 
     @Test
-    void mediumRiskDeductionBlocksExpertBelowThreshold()
+    void mediumRiskDeductionCreatesBlockRequestWithoutChangingStatus()
     {
         ExpertProfile profile = new ExpertProfile();
         profile.setUserId(12L);
@@ -53,8 +56,17 @@ class ExpertCreditServiceTest
         risk.setSeverity("MEDIUM");
         risk.setTitle("服务低评价");
         when(platformMapper.selectProfileByUserIdForUpdate(12L)).thenReturn(profile);
-        when(platformMapper.updateProfileServiceStatusIfCurrent(12L, "AVAILABLE",
-                "CREDIT_BLOCKED")).thenReturn(1);
+        when(platformMapper.selectPendingStatusRequestByUserId(12L)).thenReturn(null);
+        when(platformMapper.insertStatusRequest(any(ExpertStatusRequest.class))).thenAnswer(invocation -> {
+            ExpertStatusRequest request = invocation.getArgument(0);
+            request.setRequestId(70L);
+            return 1;
+        });
+        ExpertStatusRequest pending = new ExpertStatusRequest();
+        pending.setRequestId(70L);
+        pending.setSourceStatus("AVAILABLE");
+        pending.setTargetStatus("CREDIT_BLOCKED");
+        when(platformMapper.selectStatusRequestById(70L)).thenReturn(pending);
         when(reviewer.getUserId()).thenReturn(1L);
         when(reviewer.getUsername()).thenReturn("admin");
 
@@ -62,16 +74,15 @@ class ExpertCreditServiceTest
 
         assertEquals(57, change.get("afterScore"));
         assertEquals(5, change.get("deduction"));
-        assertEquals(true, change.get("blocked"));
+        assertEquals(false, change.get("blocked"));
+        assertEquals(true, change.get("blockRequested"));
+        assertEquals(70L, change.get("statusRequestId"));
         verify(platformMapper).updateCreditScore(12L, 57);
         verify(platformMapper).insertCreditLog(12L, "RISK_DEDUCTION", 30L, null,
                 62, 57, -5, "风险预警审核确认：服务低评价", 1L, "admin");
-        verify(platformMapper).insertStatusLog(12L, "AVAILABLE", "CREDIT_BLOCKED",
-                "风险预警确认后信誉分降至 57，低于阈值 60，系统自动禁止接单",
-                "1", 1L, "admin");
-        verify(platformMapper).cancelPendingStatusRequests(12L, "admin",
-                "信誉分低于阈值自动禁止接单，待审状态申请自动撤销");
-        verify(platformMapper).syncApprovedProfile(profile);
+        verify(platformMapper, never()).updateProfileServiceStatusIfCurrent(
+                any(), any(), any());
+        verify(platformMapper).insertStatusRequest(any(ExpertStatusRequest.class));
     }
 
     @Test
@@ -92,5 +103,37 @@ class ExpertCreditServiceTest
         verify(platformMapper).updateCreditScore(12L, 60);
         verify(platformMapper).insertCreditLog(12L, "RESTORE_APPROVED", null, 40L,
                 50, 60, 10, "信誉恢复申请审核通过", 1L, "admin");
+    }
+
+    @Test
+    void appliesRealRatingCreditDeltaAndReusesPendingBlockRequest()
+    {
+        ReflectionTestUtils.setField(creditService, "blockThreshold", 70);
+        ExpertProfile profile = new ExpertProfile();
+        profile.setUserId(12L);
+        profile.setReviewStatus("APPROVED");
+        profile.setServiceStatus("AVAILABLE");
+        profile.setCreditScore(70);
+        ExpertRiskReview risk = new ExpertRiskReview();
+        risk.setRiskId(31L);
+        risk.setUserId(12L);
+        risk.setSeverity("HIGH");
+        risk.setCreditDelta(-1);
+        risk.setTitle("工单评价低分预警");
+        when(platformMapper.selectProfileByUserIdForUpdate(12L)).thenReturn(profile);
+        when(reviewer.getUserId()).thenReturn(1L);
+        when(reviewer.getUsername()).thenReturn("admin");
+        ExpertStatusRequest pending = new ExpertStatusRequest();
+        pending.setRequestId(71L);
+        pending.setTargetStatus("CREDIT_BLOCKED");
+        when(platformMapper.selectPendingStatusRequestByUserId(12L)).thenReturn(pending);
+
+        Map<String, Object> change = creditService.deductForRisk(risk, reviewer);
+
+        assertEquals(69, change.get("afterScore"));
+        assertEquals(1, change.get("deduction"));
+        assertEquals(true, change.get("blockRequested"));
+        assertEquals(71L, change.get("statusRequestId"));
+        verify(platformMapper, never()).insertStatusRequest(any());
     }
 }

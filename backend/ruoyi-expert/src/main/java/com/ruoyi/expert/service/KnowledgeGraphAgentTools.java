@@ -335,8 +335,7 @@ public class KnowledgeGraphAgentTools
                 profile != null && "AVAILABLE".equals(profile.getServiceStatus()),
                 "当前允许接单");
         eligible &= gate(checks, "SCHEDULE",
-                schedules.stream().anyMatch(item ->
-                        integer(item.getWeeklyCapacity()) > 0),
+                !schedules.isEmpty(),
                 "存在可服务时间表");
 
         String serviceMode = upper(arguments.getString("serviceMode"));
@@ -476,7 +475,6 @@ public class KnowledgeGraphAgentTools
                 || modeMatches(schedule, requestedMode);
         return effective
                 && weekday.getValue() == integer(schedule.getWeekday())
-                && integer(schedule.getWeeklyCapacity()) > 0
                 && mode;
     }
 

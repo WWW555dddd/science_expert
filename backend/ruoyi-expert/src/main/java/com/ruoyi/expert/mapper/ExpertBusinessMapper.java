@@ -13,8 +13,9 @@ public interface ExpertBusinessMapper
 
     Map<String, Object> selectLatestConflictDisclosure(@Param("userId") Long userId);
 
-    List<Map<String, Object>> selectOccupancySnapshots(
+    List<Map<String, Object>> selectServiceOrderOccupancy(
             @Param("userId") Long userId,
             @Param("serviceStart") String serviceStart,
             @Param("serviceEnd") String serviceEnd);
+
 }

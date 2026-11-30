@@ -95,7 +95,7 @@
                       />
                       <div class="block-content">
                         <strong>{{ block.startTime }}–{{ block.endTime }}</strong>
-                        <span>{{ modeText(block.serviceMode) }} · {{ block.weeklyCapacity }} 项/周</span>
+                        <span>{{ modeText(block.serviceMode) }}</span>
                       </div>
                       <span
                         class="resize-handle right"
@@ -179,7 +179,7 @@
                     />
                     <div class="block-content">
                       <strong>{{ block.startTime }}–{{ block.endTime }}</strong>
-                      <span>{{ modeText(block.serviceMode) }} · {{ block.weeklyCapacity }} 项/周</span>
+                      <span>{{ modeText(block.serviceMode) }}</span>
                     </div>
                     <span
                       class="resize-handle right"
@@ -252,16 +252,6 @@
                 <el-option label="现场" value="ONSITE" />
                 <el-option label="远程或现场" value="BOTH" />
               </el-select>
-            </el-form-item>
-            <el-form-item label="该时段每周联系/承接上限">
-              <el-input-number
-                v-model="selectedBlock.weeklyCapacity"
-                :min="1"
-                :max="20"
-                controls-position="right"
-                style="width: 100%"
-                @change="commit"
-              />
             </el-form-item>
             <el-form-item label="生效日期">
               <el-date-picker
@@ -378,16 +368,18 @@ watch(() => props.modelValue, value => {
 
 function normalize(value)
 {
-  return (Array.isArray(value) ? value : []).map(item => ({
-    ...item,
-    _key: item._key || `schedule-${nextKey++}`,
-    weekday: clamp(Number(item.weekday || 1), 1, 7),
-    startTime: normalizeTime(item.startTime, "09:00"),
-    endTime: normalizeTime(item.endTime, "11:00"),
-    serviceMode: item.serviceMode || "REMOTE",
-    weeklyCapacity: Number(item.weeklyCapacity || 1),
-    effectiveFrom: item.effectiveFrom || ""
-  })).sort(compareBlocks)
+  return (Array.isArray(value) ? value : []).map(item => {
+    const block = { ...item }
+    return {
+      ...block,
+      _key: item._key || `schedule-${nextKey++}`,
+      weekday: clamp(Number(item.weekday || 1), 1, 7),
+      startTime: normalizeTime(item.startTime, "09:00"),
+      endTime: normalizeTime(item.endTime, "11:00"),
+      serviceMode: item.serviceMode || "REMOTE",
+      effectiveFrom: item.effectiveFrom || ""
+    }
+  }).sort(compareBlocks)
 }
 
 function payload()
@@ -636,7 +628,6 @@ function addBlock(weekday, startMinute, effectiveDate = null)
     startTime: minutesToTime(start),
     endTime: minutesToTime(end),
     serviceMode: "REMOTE",
-    weeklyCapacity: 1,
     effectiveFrom: effectiveDate || new Date().toISOString().slice(0, 10)
   }
   rows.value.push(block)
@@ -722,7 +713,6 @@ function enforceSelectedTimes()
         block.startTime = minutesToTime(Math.max(0, toMinutes(block.endTime) - 30))
       }
     }
-    block.weeklyCapacity = clamp(Number(block.weeklyCapacity || 1), 1, 20)
   }
 }
 
@@ -737,7 +727,6 @@ function duplicateSelected()
   const created = addBlock(weekday, toMinutes(source.startTime))
   created.endTime = source.endTime
   created.serviceMode = source.serviceMode
-  created.weeklyCapacity = source.weeklyCapacity
   created.effectiveFrom = source.effectiveFrom
   selectedKey.value = created._key
   commit()

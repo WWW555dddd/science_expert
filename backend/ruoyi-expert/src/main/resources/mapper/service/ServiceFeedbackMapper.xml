@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.expert.mapper.ServiceFeedbackMapper">
+    <select id="lockOrder" resultType="string">
+        select order_id from expert_service_order where order_id=#{orderId} for update
+    </select>
+    <select id="rules" resultType="com.ruoyi.expert.domain.ServiceFeedback$Rule">
+        select rule_version,neutral_score,low_threshold from expert_service_credit_rule
+        where enabled=1 and is_demo=0
+        order by case when rule_version='BASE-CREDIT-V1' then 1 else 0 end,rule_version desc
+    </select>
+    <select id="selectRatingStatusForUpdate" resultType="string">
+        select rating_status from expert_service_evaluation
+        where rating_id=#{id}
+        for update
+    </select>
+    <select id="creditSummary" resultType="com.ruoyi.expert.domain.ServiceFeedback$CreditTotal">
+        select #{expertId} expert_id, coalesce(sum(e.delta),0) delta,
+            count(distinct case when f.rating_status in ('APPROVED','APPEALED','UPHELD') then f.rating_id end) reviewed_ratings,
+            count(distinct case when f.rating_status in ('APPROVED','APPEALED','UPHELD')
+                and e.warning='LOW_SCORE' then f.rating_id end) warnings
+        from expert_service_evaluation f join expert_service_order o on o.order_id=f.order_id
+        left join expert_service_credit_entry e on e.rating_id=f.rating_id
+        where o.organization_id=#{org} and f.expert_id=#{expertId}
+    </select>
+    <select id="decisions" resultType="com.ruoyi.expert.domain.ServiceFeedback$ResultDecision">
+        select decision_id,decision,grounds,actor,created_time from expert_service_result_decision
+        where order_id=#{orderId} order by decision_id
+    </select>
+    <select id="profileRatings" resultType="com.ruoyi.expert.domain.ServiceFeedback$ProfileRating">
+        select f.rating_id, f.order_id, f.member_id, f.duty, f.rule_version,
+               f.first_dimension_code, f.first_dimension, f.first_score,
+               f.second_dimension_code, f.second_dimension, f.second_score,
+               f.grounds, e.delta, case when e.warning='LOW_SCORE' then 1 else 0 end, e.created_time
+        from expert_service_evaluation f
+        join expert_service_order o on o.order_id=f.order_id
+        join expert_service_credit_entry e on e.rating_id=f.rating_id and e.kind='REVIEW_APPROVED'
+        where o.organization_id=#{org} and f.target_user=#{userId}
+          and f.rating_status in ('APPROVED','APPEALED','UPHELD')
+        order by e.event_id
+    </select>
+    <select id="selectExpertIdsByOrganization" resultType="java.lang.Long">
+        select distinct f.target_user
+        from expert_service_evaluation f
+        join expert_service_order o on o.order_id=f.order_id
+        where o.organization_id=#{org}
+          and f.rating_status in ('APPROVED','APPEALED','UPHELD')
+        order by f.target_user
+    </select>
+    <select id="ratings" resultType="com.ruoyi.expert.domain.ServiceFeedback$RatingRow">
+        select rating_id,expert_id,target_user,evaluator,duty,first_score,second_score,first_dimension,second_dimension,
+            grounds,rule_version,neutral_score,low_threshold,rating_status,created_time,member_id,
+            first_dimension_code,second_dimension_code from expert_service_evaluation
+        where order_id=#{orderId} order by created_time,rating_id
+    </select>
+    <select id="history" resultType="com.ruoyi.expert.domain.ServiceFeedback$CreditEvent">
+        select e.rating_id,e.kind,e.grounds,e.delta,e.warning,e.actor,e.created_time
+        from expert_service_credit_entry e join expert_service_evaluation f on e.rating_id=f.rating_id
+        where f.order_id=#{orderId} order by e.event_id
+    </select>
+    <insert id="insertDecision">
+        insert into expert_service_report_decision(order_id,event_id,report_version,decision_type,decision,event_source,reason,operator_id,occurred_at)
+        select #{orderId},uuid(),report_version,'RESULT',#{d.decision},'LOCAL',#{d.grounds},#{actor},current_timestamp
+        from expert_service_report_event where order_id=#{orderId} order by sequence_id desc limit 1
+    </insert>
+    <insert id="insertRating">
+        insert into expert_service_evaluation(rating_id,order_id,member_id,expert_id,target_user,evaluator,duty,
+            first_score,second_score,first_dimension,second_dimension,first_dimension_code,second_dimension_code,
+            grounds,rule_version,neutral_score,low_threshold,rating_status)
+        values(#{id},#{orderId},#{member},#{r.expertId},#{target},#{actor},#{form.duty},#{r.firstScore},#{r.secondScore},
+            #{form.first},#{form.second},#{form.firstCode},#{form.secondCode},
+            #{r.grounds},#{rule.version},#{rule.neutralScore},#{rule.lowThreshold},'PENDING')
+    </insert>
+    <update id="setRatingStatus">
+        update expert_service_evaluation set rating_status=#{status} where rating_id=#{id}
+    </update>
+    <insert id="event">
+        insert into expert_service_credit_entry(rating_id,kind,grounds,delta,warning,actor,original_entry_id)
+        select #{id},#{kind},#{grounds},#{delta},#{warning},#{actor},
+               case when #{kind}='APPEAL_OVERTURNED' then max(event_id) end
+        from expert_service_credit_entry where rating_id=#{id} and kind='REVIEW_APPROVED'
+    </insert>
+    <update id="updateOrder">
+        update expert_service_order set evaluation_status=#{status},version=version+1,update_time=current_timestamp where order_id=#{orderId}
+    </update>
+    <insert id="timeline">
+        insert into expert_service_timeline(order_id,stage_code,event_type,event_summary,operator_user_id,operator_name,event_time)
+        values(#{orderId},'FEEDBACK',#{kind},#{message},#{actor},#{name},current_timestamp)
+    </insert>
+</mapper>

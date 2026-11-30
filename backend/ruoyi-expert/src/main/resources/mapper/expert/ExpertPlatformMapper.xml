@@ -107,7 +107,6 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         <result property="startTime" column="start_time"/>
         <result property="endTime" column="end_time"/>
         <result property="serviceMode" column="service_mode"/>
-        <result property="weeklyCapacity" column="weekly_capacity"/>
         <result property="effectiveFrom" column="effective_from"/>
         <result property="createBy" column="create_by"/>
         <result property="createTime" column="create_time"/>
@@ -476,7 +475,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <select id="selectScheduleByUserId" parameterType="Long" resultMap="ExpertScheduleResult">
         select schedule_id, user_id, weekday, start_time, end_time, service_mode,
-               weekly_capacity, effective_from, create_by, create_time, update_by, update_time
+               effective_from, create_by, create_time, update_by, update_time
         from expert_schedule
         where user_id = #{userId}
         order by weekday, start_time
@@ -488,10 +487,10 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
 
     <insert id="insertSchedule" parameterType="ExpertSchedule" useGeneratedKeys="true" keyProperty="scheduleId">
         insert into expert_schedule
-        (user_id, weekday, start_time, end_time, service_mode, weekly_capacity,
+        (user_id, weekday, start_time, end_time, service_mode,
          effective_from, create_by, create_time, update_by, update_time)
         values
-        (#{userId}, #{weekday}, #{startTime}, #{endTime}, #{serviceMode}, #{weeklyCapacity},
+        (#{userId}, #{weekday}, #{startTime}, #{endTime}, #{serviceMode},
          #{effectiveFrom}, #{createBy}, sysdate(), #{updateBy}, sysdate())
     </insert>
 
@@ -1378,6 +1377,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         left join sys_user u on u.user_id = r.user_id
         where (
             r.target_status = 'EXITED'
+            or r.target_status = 'CREDIT_BLOCKED'
             or (r.source_status = 'CREDIT_BLOCKED' and r.target_status = 'AVAILABLE')
         )
         <if test="requestStatus != null and requestStatus != ''">
@@ -1406,6 +1406,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
           and request_status = 'PENDING'
           and (
               target_status = 'EXITED'
+              or target_status = 'CREDIT_BLOCKED'
               or (source_status = 'CREDIT_BLOCKED' and target_status = 'AVAILABLE')
           )
           and request_version = #{expectedVersion}
@@ -1442,6 +1443,7 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         where request_status = 'PENDING'
           and (
               target_status = 'EXITED'
+              or target_status = 'CREDIT_BLOCKED'
               or (source_status = 'CREDIT_BLOCKED' and target_status = 'AVAILABLE')
           )
     </select>

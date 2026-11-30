@@ -6,8 +6,24 @@
         <h2>画像更新审核</h2>
         <p>审核由服务报告、评价和信用事实生成的画像更新建议。批准后才生成新的生效画像版本。</p>
       </div>
-      <el-tag effect="plain">管理员审核</el-tag>
+      <div class="head-actions">
+        <el-button icon="Refresh" :loading="syncing" @click="syncFeedback">
+          同步本机构工单评价
+        </el-button>
+        <el-tag effect="plain">管理员审核</el-tag>
+      </div>
     </div>
+
+    <el-alert
+      v-if="operationNotice"
+      :title="operationNotice.title"
+      :description="operationNotice.description"
+      :type="operationNotice.type"
+      :closable="true"
+      show-icon
+      class="operation-notice"
+      @close="operationNotice = null"
+    />
 
     <el-form :inline="true" class="search-form">
       <el-form-item label="审核状态">
@@ -70,6 +86,15 @@
     >
       <div v-loading="detailLoading">
         <el-alert
+          v-if="operationNotice"
+          :title="operationNotice.title"
+          :description="operationNotice.description"
+          :type="operationNotice.type"
+          :closable="false"
+          show-icon
+          class="review-result"
+        />
+        <el-alert
           :title="displaySummary"
           :type="current.status === 'REJECTED' ? 'error' : current.status === 'APPROVED' ? 'success' : 'warning'"
           :closable="false"
@@ -104,7 +129,9 @@
           <el-descriptions-item label="建议置信度">{{ confidenceText(current.confidence) }}</el-descriptions-item>
           <el-descriptions-item label="生成方式">{{ generationText(current.generationMode) }}</el-descriptions-item>
           <el-descriptions-item label="模型">{{ current.modelName || "—" }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ statusText(current.status) }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="statusTag(current.status)" size="small">{{ statusText(current.status) }}</el-tag>
+          </el-descriptions-item>
         </el-descriptions>
 
         <el-table :data="current.items || []" border class="item-table">
@@ -216,13 +243,15 @@
 import {
   getProfileUpdateSuggestion,
   listProfileUpdateSuggestions,
-  reviewProfileUpdateSuggestion
+  reviewProfileUpdateSuggestion,
+  syncServiceProfileFeedback
 } from "@/api/expert/platform"
 
 const loading = ref(false)
 const detailLoading = ref(false)
 const reviewing = ref(false)
 const savingOpinions = ref(false)
+const syncing = ref(false)
 const editingOpinions = ref(false)
 const editSnapshot = ref(null)
 const suggestions = ref([])
@@ -230,6 +259,8 @@ const total = ref(0)
 const dialogOpen = ref(false)
 const current = ref({})
 const reviewComment = ref("")
+const operationNotice = ref(null)
+let listRequestId = 0
 const queryParams = reactive({
   pageNum: 1,
   pageSize: 10,
@@ -248,16 +279,22 @@ const prettyAgentOutput = computed(() => {
   }
 })
 
-function getList() {
+async function getList() {
+  const requestId = ++listRequestId
   loading.value = true
-  listProfileUpdateSuggestions(queryParams)
-    .then(res => {
+  try {
+    const res = await listProfileUpdateSuggestions(queryParams)
+    if (requestId === listRequestId) {
       suggestions.value = res.rows || []
       total.value = res.total || 0
-    })
-    .finally(() => {
-      loading.value = false
-    })
+    }
+  }
+  catch {
+    // 请求层已经统一展示错误信息。
+  }
+  finally {
+    if (requestId === listRequestId) loading.value = false
+  }
 }
 
 function handleQuery() {
@@ -265,30 +302,57 @@ function handleQuery() {
   getList()
 }
 
+function syncFeedback() {
+  syncing.value = true
+  syncServiceProfileFeedback()
+    .then(res => {
+      const expertCount = res.data?.expertCount || 0
+      const suggestionCount = (res.data?.experts || [])
+        .reduce((sum, item) => sum + Number(item.profileSuggestionCount || 0), 0)
+      ElMessage.success(`已同步 ${expertCount} 位专家，生成或确认 ${suggestionCount} 条画像建议`)
+      getList()
+    })
+    .finally(() => {
+      syncing.value = false
+    })
+}
+
 function resetQuery() {
   queryParams.status = "PENDING"
   handleQuery()
 }
 
-function openDetail(row) {
+function normalizeSuggestion(value) {
+  const suggestion = {
+    ...(value || {})
+  }
+  suggestion.reviewedSummary = suggestion.reviewedSummary || suggestion.summary
+  suggestion.items = (suggestion.items || []).map(item => ({
+    ...item,
+    approvedScore: item.approvedScore ?? item.suggestedScore,
+    reviewedReason: item.reviewedReason || item.reason
+  }))
+  return suggestion
+}
+
+async function openDetail(row) {
   dialogOpen.value = true
   detailLoading.value = true
   reviewComment.value = ""
   editingOpinions.value = false
   editSnapshot.value = null
-  getProfileUpdateSuggestion(row.suggestionId)
-    .then(res => {
-      current.value = res.data || {}
-      current.value.reviewedSummary = current.value.reviewedSummary || current.value.summary
-      current.value.items = (current.value.items || []).map(item => ({
-        ...item,
-        approvedScore: item.approvedScore ?? item.suggestedScore,
-        reviewedReason: item.reviewedReason || item.reason
-      }))
-    })
-    .finally(() => {
-      detailLoading.value = false
-    })
+  operationNotice.value = null
+  current.value = normalizeSuggestion(row)
+  try {
+    const res = await getProfileUpdateSuggestion(row.suggestionId)
+    current.value = normalizeSuggestion(res.data || row)
+  }
+  catch {
+    // 保留列表行数据，请求层已经提示详情加载失败。
+  }
+  finally {
+    detailLoading.value = false
+  }
 }
 
 function startEditingOpinions() {
@@ -327,7 +391,8 @@ function reviewPayload(action) {
   }
 }
 
-function saveOpinionEdits() {
+async function saveOpinionEdits() {
+  if (savingOpinions.value) return
   if (!current.value.reviewedSummary?.trim()) {
     ElMessage.warning("审核修订摘要不能为空")
     return
@@ -337,47 +402,71 @@ function saveOpinionEdits() {
     return
   }
   savingOpinions.value = true
-  reviewProfileUpdateSuggestion(
-    current.value.suggestionId,
-    reviewPayload("SAVE")
-  )
-    .then(res => {
-      current.value = res.data || current.value
-      current.value.reviewedSummary = current.value.reviewedSummary || current.value.summary
-      current.value.items = (current.value.items || []).map(item => ({
-        ...item,
-        approvedScore: item.approvedScore ?? item.suggestedScore,
-        reviewedReason: item.reviewedReason || item.reason
-      }))
-      editingOpinions.value = false
-      editSnapshot.value = null
-      ElMessage.success("AI意见修改已保存")
-      getList()
-    })
-    .finally(() => {
-      savingOpinions.value = false
-    })
+  try {
+    const res = await reviewProfileUpdateSuggestion(
+      current.value.suggestionId,
+      reviewPayload("SAVE")
+    )
+    current.value = normalizeSuggestion(res.data || current.value)
+    editingOpinions.value = false
+    editSnapshot.value = null
+    operationNotice.value = {
+      type: "success",
+      title: "AI意见修改已保存",
+      description: "审核状态仍为待审核，可继续核对后批准或驳回。"
+    }
+    ElMessage.success("AI意见修改已保存")
+    await getList()
+  }
+  catch {
+    // 请求层已经统一展示错误信息，保留当前编辑内容供重试。
+  }
+  finally {
+    savingOpinions.value = false
+  }
 }
 
-function submitReview(action) {
+async function submitReview(action) {
+  if (reviewing.value || current.value.status !== "PENDING") return
   if (action === "REJECT" && !reviewComment.value.trim()) {
     ElMessage.warning("驳回时必须填写审核意见")
     return
   }
   reviewing.value = true
-  reviewProfileUpdateSuggestion(
-    current.value.suggestionId,
-    reviewPayload(action)
-  )
-    .then(res => {
-      current.value = res.data || current.value
-      editingOpinions.value = false
-      ElMessage.success(action === "APPROVE" ? "已批准并生成新画像版本" : "已驳回")
-      getList()
-    })
-    .finally(() => {
-      reviewing.value = false
-    })
+  operationNotice.value = null
+  try {
+    const result = await reviewProfileUpdateSuggestion(
+      current.value.suggestionId,
+      reviewPayload(action)
+    )
+    current.value = normalizeSuggestion(result.data || current.value)
+    editingOpinions.value = false
+    editSnapshot.value = null
+    try {
+      const latest = await getProfileUpdateSuggestion(current.value.suggestionId)
+      current.value = normalizeSuggestion(latest.data || current.value)
+    }
+    catch {
+      // 审核已经成功，详情刷新失败时继续使用审核接口返回的数据。
+    }
+    const approved = action === "APPROVE"
+    const versionText = approved && current.value.releaseId
+      ? ` 已生成画像版本 #${current.value.releaseId}。`
+      : ""
+    operationNotice.value = {
+      type: approved ? "success" : "warning",
+      title: approved ? "画像评价已批准" : "画像评价已驳回",
+      description: `${versionText}列表已刷新；当前筛选为待审核时，本条会从列表移除。`
+    }
+    ElMessage.success(operationNotice.value.title)
+    await getList()
+  }
+  catch {
+    // 请求层已经统一展示错误信息，保留弹窗供审核人重试或刷新。
+  }
+  finally {
+    reviewing.value = false
+  }
 }
 
 function confidenceText(value) {
@@ -430,11 +519,22 @@ getList()
   font-weight: 700;
   letter-spacing: .12em;
 }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .search-form {
   padding: 16px 16px 0;
   margin-bottom: 16px;
   border-radius: 10px;
   background: #fff;
+}
+.operation-notice {
+  margin-bottom: 16px;
+}
+.review-result {
+  margin-bottom: 16px;
 }
 .suggestion-summary {
   margin-bottom: 16px;

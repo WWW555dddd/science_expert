@@ -23,7 +23,7 @@ import com.ruoyi.expert.domain.ExpertProfileUpdateReviewRequest;
 import com.ruoyi.expert.domain.ExpertProfileUpdateSuggestion;
 import com.ruoyi.expert.domain.ExpertProfileUpdateSuggestionItem;
 import com.ruoyi.expert.domain.ExpertServiceEvidence;
-import com.ruoyi.expert.mapper.ExpertOpenApiMapper;
+import com.ruoyi.expert.mapper.ExpertServiceEvidenceMapper;
 import com.ruoyi.expert.mapper.ExpertPlatformMapper;
 import com.ruoyi.expert.mapper.ExpertProfileUpdateMapper;
 
@@ -45,7 +45,7 @@ public class ExpertProfileUpdateService
     private ExpertPlatformMapper platformMapper;
 
     @Autowired
-    private ExpertOpenApiMapper openApiMapper;
+    private ExpertServiceEvidenceMapper evidenceMapper;
 
     @Autowired
     private ExpertDimensionViewService dimensionViewService;
@@ -78,7 +78,7 @@ public class ExpertProfileUpdateService
                         ExpertGraphDimension::getDimensionCode, item -> item,
                         (left, right) -> left));
         List<ExpertServiceEvidence> recentEvidence =
-                openApiMapper.selectRecentServiceEvidenceByUserId(evidence.getUserId(), 10);
+                evidenceMapper.selectRecentServiceEvidenceByUserId(evidence.getUserId(), 10);
         ExpertProfileEvidenceAgentService.Analysis agentAnalysis = null;
         String fallbackReason = null;
         try
@@ -91,7 +91,7 @@ public class ExpertProfileUpdateService
             fallbackReason = ex.getMessage();
         }
 
-        int direction = direction(content);
+        int direction = direction(evidence);
         double itemConfidence = direction == 0 ? 0.45 : 0.72;
         List<ExpertProfileUpdateSuggestionItem> items = new ArrayList<>();
         String summary;
@@ -105,8 +105,14 @@ public class ExpertProfileUpdateService
             {
                 return null;
             }
+            List<String> allowedCodes = targetDimensions(evidence);
             for (ExpertProfileEvidenceAgentService.Item agentItem : agentAnalysis.items())
             {
+                if (!allowedCodes.isEmpty()
+                        && !allowedCodes.contains(agentItem.dimensionCode()))
+                {
+                    continue;
+                }
                 ExpertGraphDimension dimension = dimensions.get(agentItem.dimensionCode());
                 if (dimension == null)
                 {
@@ -135,7 +141,7 @@ public class ExpertProfileUpdateService
         }
         else
         {
-            List<String> targetCodes = targetDimensions(evidence.getEvidenceType());
+            List<String> targetCodes = targetDimensions(evidence);
             for (String code : targetCodes)
             {
                 ExpertGraphDimension dimension = dimensions.get(code);
@@ -303,12 +309,12 @@ public class ExpertProfileUpdateService
                 item.setApprovedScore(approved);
             }
             releaseId = createProfileRelease(suggestion, reviewer.getUsername());
-            openApiMapper.updateServiceEvidenceStatus(
+            evidenceMapper.updateServiceEvidenceStatus(
                     suggestion.getEvidenceId(), "APPLIED");
         }
         else
         {
-            openApiMapper.updateServiceEvidenceStatus(
+            evidenceMapper.updateServiceEvidenceStatus(
                     suggestion.getEvidenceId(), "REJECTED");
         }
         if (updateMapper.resolveSuggestion(suggestionId, action.equals("APPROVE")
@@ -479,15 +485,55 @@ public class ExpertProfileUpdateService
         suggestion.setItems(updateMapper.selectItems(suggestion.getSuggestionId()));
     }
 
-    private static List<String> targetDimensions(String evidenceType)
+    private static List<String> targetDimensions(ExpertServiceEvidence evidence)
     {
-        return switch (String.valueOf(evidenceType).toUpperCase(Locale.ROOT))
+        JSONObject rating = parseObject(evidence.getRawPayload());
+        if ("EVALUATION".equalsIgnoreCase(evidence.getEvidenceType()))
+        {
+            List<String> codes = new ArrayList<>();
+            addDimensionCode(codes, rating.getString("firstDimensionCode"));
+            addDimensionCode(codes, rating.getString("secondDimensionCode"));
+            if (!codes.isEmpty())
+            {
+                return codes;
+            }
+        }
+        return switch (String.valueOf(evidence.getEvidenceType()).toUpperCase(Locale.ROOT))
         {
             case "SERVICE_REPORT" -> List.of("PERF_REPORT_QUALITY", "PERF_SIMILAR_PROJECT");
             case "EVALUATION" -> List.of("SERVICE_RESPONSE", "PERF_COMPLETION_CREDIT");
             case "CREDIT" -> List.of("PERF_COMPLETION_CREDIT", "SERVICE_COMPLIANCE");
             default -> List.of();
         };
+    }
+
+    private static void addDimensionCode(List<String> codes, String code)
+    {
+        if (!StringUtils.isEmpty(code) && !codes.contains(code.trim()))
+        {
+            codes.add(code.trim());
+        }
+    }
+
+    private static int direction(ExpertServiceEvidence evidence)
+    {
+        JSONObject rating = parseObject(evidence.getRawPayload());
+        Integer first = integerOrNull(rating.get("firstScore"));
+        Integer second = integerOrNull(rating.get("secondScore"));
+        if (first != null && second != null)
+        {
+            double average = (first + second) / 2.0;
+            if (average >= 4)
+            {
+                return 1;
+            }
+            if (average <= 2)
+            {
+                return -1;
+            }
+            return 0;
+        }
+        return direction(content(evidence));
     }
 
     private static int direction(String content)
@@ -549,6 +595,26 @@ public class ExpertProfileUpdateService
         catch (NumberFormatException ex)
         {
             return 0;
+        }
+    }
+
+    private static Integer integerOrNull(Object value)
+    {
+        if (value instanceof Number number)
+        {
+            return number.intValue();
+        }
+        if (value == null || StringUtils.isEmpty(String.valueOf(value)))
+        {
+            return null;
+        }
+        try
+        {
+            return Integer.valueOf(String.valueOf(value));
+        }
+        catch (NumberFormatException ex)
+        {
+            return null;
         }
     }
 

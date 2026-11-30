@@ -13,10 +13,11 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import com.ruoyi.common.exception.ServiceException;
 import com.ruoyi.expert.config.ExpertStorageProperties;
@@ -31,11 +32,13 @@ public class MinioObjectStorageService implements ExpertObjectStorage
 {
     private static final DateTimeFormatter AMZ_DATE = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'");
     private static final DateTimeFormatter DATE_STAMP = DateTimeFormatter.ofPattern("yyyyMMdd");
-    private static final String EMPTY_SHA256 =
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-    @Autowired
-    private ExpertStorageProperties properties;
+    private final ExpertStorageProperties properties;
+
+    public MinioObjectStorageService(ExpertStorageProperties properties)
+    {
+        this.properties = properties;
+    }
 
     private final HttpClient client = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(15))
@@ -123,72 +126,161 @@ public class MinioObjectStorageService implements ExpertObjectStorage
         }
     }
 
-    private void ensureBucket()
+    public String bucketName()
     {
-        try
+        requireConfigured();
+        return properties.getBucket();
+    }
+
+    /** Write one immutable revision. MinIO uses the bucket policy for private access. */
+    public void putServiceFile(String key, String owner, byte[] bytes)
+    {
+        requireConfigured();
+        ensureBucket();
+        Map<String, String> headers = Map.of("if-none-match", "*", "x-amz-meta-upload-owner", owner);
+        var response = execute("PUT", objectPath(properties.getBucket(), key), "", bytes,
+                "application/octet-stream", headers, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if (response.statusCode() == 412 || response.statusCode() == 409)
         {
-            HttpResponse<String> head = bucketRequest("HEAD");
-            if (head.statusCode() / 100 == 2)
+            throw new ServiceException("文件版本已存在，请重新上传");
+        }
+        if (response.statusCode() == 403)
+        {
+            String error = response.body();
+            if (error.contains("<Code>InvalidAccessKeyId</Code>"))
             {
-                return;
+                throw new ServiceException("当前 MinIO 实例不识别项目配置的访问账号，请核对存储地址和 Access Key");
             }
-            HttpResponse<String> create = bucketRequest("PUT");
-            if (create.statusCode() / 100 != 2 && create.statusCode() != 409)
+            if (error.contains("<Code>SignatureDoesNotMatch</Code>"))
             {
-                throw storageError("MinIO Bucket创建失败", create);
+                throw new ServiceException("MinIO 请求签名不匹配，请核对项目配置的签名密钥和存储地址");
+            }
+            if (error.contains("<Code>AccessDenied</Code>"))
+            {
+                throw new ServiceException("MinIO 拒绝写入工单附件，请核对项目账号对附件目录的写入权限");
             }
         }
-        catch (ServiceException ex)
+        if (response.statusCode() / 100 != 2)
         {
-            throw ex;
-        }
-        catch (Exception ex)
-        {
-            throw new ServiceException("MinIO连接失败：" + ex.getMessage());
+            throw new ServiceException("MinIO 写入工单附件失败，状态码：" + response.statusCode());
         }
     }
 
-    private HttpResponse<String> bucketRequest(String method) throws Exception
+    public byte[] readServiceFile(String bucket, String key, int maxBytes)
     {
-        String bucket = properties.getBucket();
-        String canonicalUri = "/" + encodeSegment(bucket);
-        HttpResponse<String> response = execute(method, canonicalUri, new byte[0], null,
+        requireConfigured();
+        var response = execute("GET", objectPath(bucket, key), "", new byte[0], null, Map.of(),
+                HttpResponse.BodyHandlers.ofInputStream());
+        try (InputStream stream = response.body())
+        {
+            if (response.statusCode() / 100 != 2)
+            {
+                throw new ServiceException("MinIO 读取工单附件失败，状态码：" + response.statusCode());
+            }
+            byte[] bytes = stream.readNBytes(maxBytes + 1);
+            if (bytes.length > maxBytes)
+            {
+                throw new ServiceException("存储中的文件超过大小限制");
+            }
+            return bytes;
+        }
+        catch (java.io.IOException ex)
+        {
+            throw new ServiceException("MinIO 文件内容读取失败，请稍后重试");
+        }
+    }
+
+    /** Only clean the object created by this reservation, including its exact version in a versioned bucket. */
+    public void deleteOwnedServiceFile(String bucket, String key, String owner)
+    {
+        requireConfigured();
+        String path = objectPath(bucket, key);
+        var head = execute("HEAD", path, "", new byte[0], null, Map.of(), HttpResponse.BodyHandlers.discarding());
+        if (head.statusCode() == 404)
+        {
+            return;
+        }
+        if (head.statusCode() / 100 != 2)
+        {
+            throw new ServiceException("MinIO 无法核对待清理文件，状态码：" + head.statusCode());
+        }
+        if (head.headers().firstValue("x-amz-meta-upload-owner").filter(owner::equals).isEmpty())
+        {
+            return;
+        }
+        String etag = head.headers().firstValue("ETag")
+                .orElseThrow(() -> new ServiceException("MinIO 未返回对象标识，稍后重试清理"));
+        String query = head.headers().firstValue("x-amz-version-id")
+                .map(v -> "versionId=" + encodeSegment(v)).orElse("");
+        var result = execute("DELETE", path, query, new byte[0], null, Map.of("if-match", etag),
+                HttpResponse.BodyHandlers.discarding());
+        if (result.statusCode() / 100 != 2 && result.statusCode() != 404)
+        {
+            throw new ServiceException("MinIO 清理附件失败，状态码：" + result.statusCode());
+        }
+    }
+
+    private String objectPath(String bucket, String key)
+    {
+        return "/" + encodeSegment(bucket) + "/" + encodeObjectKey(key);
+    }
+
+    private void ensureBucket()
+    {
+        String path = "/" + encodeSegment(properties.getBucket());
+        var head = execute("HEAD", path, "", new byte[0], null, Map.of(), HttpResponse.BodyHandlers.discarding());
+        // Bucket listing may be denied even when the caller may write objects under the service prefix.
+        if (head.statusCode() / 100 == 2 || head.statusCode() == 403)
+        {
+            return;
+        }
+        if (head.statusCode() != 404)
+        {
+            throw new ServiceException("MinIO 存储桶检查失败，状态码：" + head.statusCode());
+        }
+        var create = execute("PUT", path, "", new byte[0], null, Map.of(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        return response;
+        if (create.statusCode() / 100 != 2 && create.statusCode() != 409)
+        {
+            throw storageError("MinIO 存储桶创建失败", create);
+        }
     }
 
     private HttpResponse<String> signedRequest(String method, String objectKey, byte[] body, String contentType)
-            throws Exception
     {
-        String canonicalUri = "/" + encodeSegment(properties.getBucket()) + "/" + encodeObjectKey(objectKey);
-        return execute(method, canonicalUri, body, contentType,
+        String canonicalUri = objectPath(properties.getBucket(), objectKey);
+        return execute(method, canonicalUri, "", body, contentType, Map.of(),
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
     private HttpResponse<byte[]> signedByteRequest(String method, String objectKey, byte[] body,
-            String contentType) throws Exception
+            String contentType)
     {
-        String canonicalUri = "/" + encodeSegment(properties.getBucket()) + "/" + encodeObjectKey(objectKey);
-        return execute(method, canonicalUri, body, contentType,
+        String canonicalUri = objectPath(properties.getBucket(), objectKey);
+        return execute(method, canonicalUri, "", body, contentType, Map.of(),
                 HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    private <T> HttpResponse<T> execute(String method, String canonicalUri, byte[] body, String contentType,
-            HttpResponse.BodyHandler<T> bodyHandler) throws Exception
+    private <T> HttpResponse<T> execute(String method, String canonicalUri, String query, byte[] body, String contentType,
+            Map<String, String> extraHeaders, HttpResponse.BodyHandler<T> bodyHandler)
     {
         URI endpoint = URI.create(properties.getEndpoint());
-        URI target = URI.create(properties.getEndpoint().replaceAll("/+$", "") + canonicalUri);
+        URI target = URI.create(properties.getEndpoint().replaceAll("/+$", "") + canonicalUri
+                + (query.isEmpty() ? "" : "?" + query));
         ZonedDateTime now = ZonedDateTime.now(ZoneOffset.UTC);
         String amzDate = now.format(AMZ_DATE);
         String dateStamp = now.format(DATE_STAMP);
         String payloadHash = sha256Hex(body);
         String host = endpoint.getAuthority();
-        String canonicalHeaders = "host:" + host + "\n"
-                + "x-amz-content-sha256:" + payloadHash + "\n"
-                + "x-amz-date:" + amzDate + "\n";
-        String signedHeaders = "host;x-amz-content-sha256;x-amz-date";
-        String canonicalRequest = canonicalRequest(method, canonicalUri, canonicalHeaders,
-                signedHeaders, payloadHash);
+        var headers = new TreeMap<>(extraHeaders);
+        headers.put("host", host);
+        headers.put("x-amz-content-sha256", payloadHash);
+        headers.put("x-amz-date", amzDate);
+        StringBuilder canonicalHeaders = new StringBuilder();
+        headers.forEach((name, value) -> canonicalHeaders.append(name).append(':').append(value).append('\n'));
+        String signedHeaders = String.join(";", headers.keySet());
+        String canonicalRequest = method + "\n" + canonicalUri + "\n" + query + "\n" + canonicalHeaders + "\n"
+                + signedHeaders + "\n" + payloadHash;
         String scope = dateStamp + "/" + properties.getRegion() + "/s3/aws4_request";
         String stringToSign = "AWS4-HMAC-SHA256\n" + amzDate + "\n" + scope + "\n"
                 + sha256Hex(canonicalRequest.getBytes(StandardCharsets.UTF_8));
@@ -201,6 +293,7 @@ public class MinioObjectStorageService implements ExpertObjectStorage
                 .header("x-amz-date", amzDate)
                 .header("x-amz-content-sha256", payloadHash)
                 .header("Authorization", authorization);
+        extraHeaders.forEach(builder::header);
         if (contentType != null)
         {
             builder.header("Content-Type", contentType);
@@ -213,15 +306,19 @@ public class MinioObjectStorageService implements ExpertObjectStorage
         {
             builder.method(method, HttpRequest.BodyPublishers.ofByteArray(body));
         }
-        return client.send(builder.build(), bodyHandler);
-    }
-
-    static String canonicalRequest(String method, String canonicalUri, String canonicalHeaders,
-            String signedHeaders, String payloadHash)
-    {
-        // CanonicalHeaders 的每个头都以换行结束，之后还需保留一个空行。
-        return method + "\n" + canonicalUri + "\n\n"
-                + canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
+        try
+        {
+            return client.send(builder.build(), bodyHandler);
+        }
+        catch (InterruptedException ex)
+        {
+            Thread.currentThread().interrupt();
+            throw new ServiceException("MinIO 请求被中断");
+        }
+        catch (java.io.IOException ex)
+        {
+            throw new ServiceException("无法连接 MinIO，请检查对象存储地址与服务状态");
+        }
     }
 
     private byte[] signingKey(String dateStamp)

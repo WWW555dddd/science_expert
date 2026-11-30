@@ -457,7 +457,6 @@
                 <el-table-column label="服务方式" width="120">
                   <template #default="{ row }">{{ serviceModeText(row.serviceMode) }}</template>
                 </el-table-column>
-                <el-table-column label="每周上限" prop="weeklyCapacity" width="110" />
                 <el-table-column label="生效日期" prop="effectiveFrom" />
               </el-table>
             </el-card>

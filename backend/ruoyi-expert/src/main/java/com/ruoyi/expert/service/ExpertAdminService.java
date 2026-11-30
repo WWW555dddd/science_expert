@@ -38,6 +38,9 @@ public class ExpertAdminService
     private ExpertPlatformMapper platformMapper;
 
     @Autowired
+    private ServiceQuoteService quotes;
+
+    @Autowired
     private ExpertWorkspaceService workspaceService;
 
     @Autowired
@@ -204,6 +207,7 @@ public class ExpertAdminService
         {
             throw new ServiceException("专家档案已被其他操作更新，请刷新后重新编辑");
         }
+        quotes.validateProfileTitle(profile, restoring ? null : existing);
         Map<String, Object> certificationBefore = certificationService.status(userId);
         Map<String, Map<String, Object>> anglesByCode = new HashMap<>();
         Set<String> approvedCategories = new HashSet<>();
@@ -268,10 +272,15 @@ public class ExpertAdminService
         {
             serviceStatus = existing.getServiceStatus();
         }
-        if (wasCertified && creditService.isBelowThreshold(userId)
-                && !"EXITED".equals(serviceStatus))
+        if ("CREDIT_BLOCKED".equals(existing == null ? null : existing.getServiceStatus())
+                && !"CREDIT_BLOCKED".equals(serviceStatus))
         {
-            serviceStatus = "CREDIT_BLOCKED";
+            throw new ServiceException("禁止接单状态只能通过状态审核中的恢复申请解除");
+        }
+        if ("CREDIT_BLOCKED".equals(serviceStatus)
+                && !"CREDIT_BLOCKED".equals(existing == null ? null : existing.getServiceStatus()))
+        {
+            throw new ServiceException("不能直接设置禁止接单，请通过状态审核申请办理");
         }
         if (!SERVICE_STATUSES.contains(serviceStatus))
         {

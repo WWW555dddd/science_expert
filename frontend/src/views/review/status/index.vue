@@ -28,7 +28,7 @@
         type="info"
         :closable="false"
         show-icon
-        title="审核退出专家库和信誉恢复申请。正常接单与暂停接单由已认证专家直接切换。"
+        title="审核禁止接单、信誉恢复和退出专家库申请。信誉分低于阈值时系统生成禁止接单申请，审核通过后生效。"
         class="review-tip"
       />
       <el-table :data="requests" v-loading="loading" empty-text="暂无专家状态申请">
@@ -42,7 +42,10 @@
           <template #default="{ row }">
             <span>{{ statusText(row.sourceStatus) }}</span>
             <el-icon class="change-arrow"><Right /></el-icon>
-            <el-tag :type="row.targetStatus === 'AVAILABLE' ? 'success' : 'warning'" size="small">
+            <el-tag
+              :type="row.targetStatus === 'AVAILABLE' ? 'success' : row.targetStatus === 'CREDIT_BLOCKED' ? 'danger' : 'warning'"
+              size="small"
+            >
               {{ statusText(row.targetStatus) }}
             </el-tag>
           </template>
@@ -52,7 +55,7 @@
         </el-table-column>
         <el-table-column label="信誉分" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="Number(row.creditScore) < 60 ? 'danger' : 'success'" size="small">
+            <el-tag :type="Number(row.creditScore ?? 100) < 70 ? 'danger' : 'success'" size="small">
               {{ row.creditScore ?? 100 }}
             </el-tag>
           </template>

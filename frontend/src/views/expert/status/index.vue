@@ -23,7 +23,7 @@
                 :stroke-width="9"
                 :status="isCreditBlocked ? 'exception' : undefined"
               />
-              <small>低于 {{ creditThreshold }} 分自动禁止接单</small>
+              <small>低于 {{ creditThreshold }} 分生成禁止接单申请</small>
             </div>
           </div>
 
@@ -65,6 +65,7 @@
               <small>审核通过前，当前接单状态保持不变；可撤销本次申请。</small>
             </div>
             <el-button
+              v-if="canCancelPending"
               type="danger"
               plain
               :loading="cancelling"
@@ -195,7 +196,7 @@ const logs = ref([])
 const requests = ref([])
 const certification = ref({})
 const canSubmitStatusChange = ref(false)
-const creditThreshold = ref(60)
+const creditThreshold = ref(70)
 const creditLogs = ref([])
 const pendingRequest = ref()
 const changeForm = reactive({
@@ -292,11 +293,18 @@ const statusActionText = computed(() => {
   if (changeForm.serviceStatus === "EXITED") return "提交退出审核"
   return "立即切换状态"
 })
-const pendingRequestTitle = computed(() =>
-  pendingRequest.value?.sourceStatus === "CREDIT_BLOCKED"
-    ? "信誉恢复申请审核中"
-    : "退出专家库审核中"
+const canCancelPending = computed(() =>
+  pendingRequest.value?.targetStatus !== "CREDIT_BLOCKED"
 )
+const pendingRequestTitle = computed(() => {
+  if (pendingRequest.value?.targetStatus === "CREDIT_BLOCKED") {
+    return "禁止接单申请审核中"
+  }
+  if (pendingRequest.value?.sourceStatus === "CREDIT_BLOCKED") {
+    return "信誉恢复申请审核中"
+  }
+  return "退出专家库审核中"
+})
 
 function requestStatusText(status) {
   return {

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.ruoyi.expert.mapper.ServiceCoordinationMapper">
+    <select id="lockOrder" resultType="long">
+        select organization_id from expert_service_order where order_id = #{orderId} for update
+    </select>
+    <sql id="caseColumns">
+        case_id caseId, node_code nodeCode, original_user_id originalUserId, reason, contact,
+        facts, completed_work completedWork, remaining_work remainingWork, case_status status,
+        decision, plan_id planId, division_version divisionVersion, successor_user_id successorUserId,
+        successor_expert_id successorExpertId, attempts, delivery_note deliveryNote,
+        verified_by verifiedBy, created_time createdTime, revised_end revisedEnd
+    </sql>
+    <select id="cases" resultType="com.ruoyi.expert.domain.ServiceCoordination$CaseRecord">
+        select <include refid="caseColumns"/> from expert_service_coordination
+        where order_id = #{orderId} order by created_time desc, case_id
+    </select>
+    <select id="findCase" resultType="com.ruoyi.expert.domain.ServiceCoordination$CaseRecord">
+        select <include refid="caseColumns"/> from expert_service_coordination
+        where order_id = #{orderId} and case_id = #{id}
+    </select>
+    <insert id="insertCase">
+        insert into expert_service_coordination (case_id, order_id, node_code, original_user_id,
+            reason, contact, facts, completed_work, remaining_work, case_status, verified_by)
+        values (#{id}, #{orderId}, #{e.nodeCode}, #{user}, #{e.reason}, #{e.contact}, #{e.facts},
+            #{e.completedWork}, #{e.remainingWork}, 'VERIFIED', #{worker})
+    </insert>
+    <update id="saveRequest">
+        update expert_service_coordination
+        set case_status = 'REQUESTED',
+            request_payload = #{payload},
+            plan_id = null,
+            division_version = null,
+            successor_user_id = null,
+            successor_expert_id = null,
+            delivery_note = null
+        where case_id = #{id}
+    </update>
+    <select id="requestPayload" resultType="string">
+        select request_payload from expert_service_coordination where case_id = #{id}
+    </select>
+    <update id="delivery">
+        update expert_service_coordination set attempts = attempts + 1, delivery_note = #{note}
+        <if test="p != null">
+            , case_status = 'PROPOSED', plan_id = #{p.planId}, division_version = #{p.divisionVersion},
+            successor_user_id = #{p.successorUserId}, successor_expert_id = #{p.successorExpertId}
+        </if>
+        where case_id = #{id}
+    </update>
+    <update id="closeCase">
+        update expert_service_coordination set case_status = #{status}, decision = #{decision},
+            revised_end = #{end} where case_id = #{id}
+    </update>
+    <update id="closeRelated">
+        update expert_service_coordination set case_status = 'RESOLVED_BY_HANDOFF', decision = #{decision}
+        where order_id = #{orderId} and original_user_id = #{user} and case_id != #{id} and case_status = 'VERIFIED'
+    </update>
+    <update id="retire">
+        update expert_service_member set member_status = 'INACTIVE'
+        where member_id = #{member} and order_id = #{orderId} and member_status = 'ACTIVE'
+    </update>
+    <update id="transfer">
+        update expert_service_node set responsible_user_id = #{newUser}, version = version + 1
+        where order_id = #{orderId} and responsible_user_id = #{oldUser} and node_status not in ('COMPLETED','CANCELLED')
+    </update>
+    <update id="acceptDivision">
+        update expert_service_order set division_version = #{c.divisionVersion},
+              evaluation_status = case when evaluation_status='REVIEWED' and not exists (
+                  select 1 from expert_service_evaluation f where f.order_id=#{orderId}
+                  and f.expert_id=#{c.successorExpertId} and f.rating_status in ('APPROVED','UPHELD')
+              ) then 'COLLECTING' else evaluation_status end,
+            execution_status = 'IN_PROGRESS', version = version + 1, update_time = current_timestamp
+        where order_id = #{orderId}
+    </update>
+    <select id="reports" resultType="com.ruoyi.expert.domain.ServiceCoordination$ReportRecord">
+        select e.event_id eventId, e.report_id reportId, coalesce(v.version_label,e.report_version) reportVersion,
+            e.report_status status, e.event_source source, e.received_time receivedTime from expert_service_report_event e
+        left join expert_service_report_version v on v.order_id=e.order_id and v.version_key=e.report_version
+        where e.order_id = #{orderId} order by e.sequence_id
+    </select>
+</mapper>

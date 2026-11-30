@@ -372,61 +372,20 @@ export function getBusinessExpertDetail(userId) {
   return request({ url: `/expert/business/experts/${userId}`, method: 'get' })
 }
 
-export function checkBusinessEligibility(data) {
-  return request({ url: '/expert/business/eligibility', method: 'post', data })
-}
-
-export function listBusinessOccupancy(userId, serviceStart, serviceEnd) {
+// 工单履约评价
+export function getServiceProfileFeedback(userId) {
   return request({
-    url: `/expert/business/experts/${userId}/occupancy`,
-    method: 'get',
-    params: { serviceStart, serviceEnd }
+    url: `/expert/service/profile-feedback/${userId}`,
+    method: 'get'
   })
 }
 
-export function requestBusinessTaskAcceptance(data) {
+export function syncServiceProfileFeedback(userId) {
   return request({
-    url: '/expert/business/task-acceptance-requests',
-    method: 'post',
-    data
-  })
-}
-
-export function listBusinessTaskAcceptances(userId, status) {
-  return request({
-    url: `/expert/business/experts/${userId}/task-acceptances`,
-    method: 'get',
-    params: { status }
-  })
-}
-
-export function confirmBusinessArrangement(confirmationId) {
-  return request({
-    url: `/expert/business/task-acceptances/${confirmationId}/confirm-arrangement`,
+    url: userId
+      ? `/expert/service/profile-feedback/${userId}/sync`
+      : '/expert/service/profile-feedback/sync',
     method: 'post'
-  })
-}
-
-export function cancelBusinessArrangement(confirmationId) {
-  return request({
-    url: `/expert/business/task-acceptances/${confirmationId}/cancel-arrangement`,
-    method: 'post'
-  })
-}
-
-export function listMyTaskAcceptances(status) {
-  return request({
-    url: '/expert/workspace/task-acceptances',
-    method: 'get',
-    params: { status }
-  })
-}
-
-export function respondMyTaskAcceptance(confirmationId, data) {
-  return request({
-    url: `/expert/workspace/task-acceptances/${confirmationId}/respond`,
-    method: 'post',
-    data
   })
 }
 

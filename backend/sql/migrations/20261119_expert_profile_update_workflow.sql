@@ -73,7 +73,7 @@ VALUES
      '审核服务事实驱动的画像更新建议');
 
 INSERT IGNORE INTO sys_role_menu(role_id, menu_id)
-VALUES (1, 4120);
+VALUES (1, 4120), (1002, 4120);
 
 UPDATE expert_service_evidence
 SET processing_status = 'SUGGESTED'

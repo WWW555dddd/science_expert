@@ -71,6 +71,9 @@ public class ExpertProfileEvidenceAgentService
                 不要修改专家基本档案、资质、接单状态或退出状态。
                 不要产生信用评价结论。
                 不要把缺失信息、未提及内容或推测当成评分依据。
+                如果输入是工单评价，评价数据中的 firstDimensionCode 和
+                secondDimensionCode 是已经固定的画像维度，只能从这些维度及其星级、
+                grounds 评论原文提出建议，不得改写为其他维度。
                 只输出一个 JSON 对象，不要输出 Markdown、解释或代码围栏。
                 JSON 结构：
                 {
@@ -89,6 +92,8 @@ public class ExpertProfileEvidenceAgentService
                 }
                 最多输出8个维度。没有可靠影响时 items 返回空数组。
                 单次建议相对当前分调整不超过10分。
+                工单评价的 grounds 是用户填写的原始事实依据；星级只能用于辅助解释，
+                不得编造评价中没有的事实。
                 当前允许的画像维度：
                 %s
                 """.formatted(dimensionDescription);

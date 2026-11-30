@@ -19,7 +19,6 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         left join (
             select user_id, count(*) schedule_count
             from expert_schedule
-            where weekly_capacity > 0
             group by user_id
         ) s on s.user_id = p.user_id
         left join expert_release_version r on r.release_id = (
@@ -64,21 +63,28 @@ PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         limit 1
     </select>
 
-    <select id="selectOccupancySnapshots" resultType="map">
-        select context_id contextId, expert_user_id expertUserId,
-               external_task_id externalTaskId, task_type taskType,
-               service_start serviceStart, service_end serviceEnd,
-               service_mode serviceMode, service_region serviceRegion,
-               industry, occupancy_status occupancyStatus,
-               conflict_status conflictStatus, source_system sourceSystem,
-               source_kind sourceKind, source_version sourceVersion,
-               verified_at verifiedAt
-        from expert_business_context_snapshot
-        where expert_user_id = #{userId}
-          and external_task_id is not null
-          and trim(external_task_id) != ''
-          and service_start &lt; #{serviceEnd}
-          and service_end &gt; #{serviceStart}
-        order by service_start, context_id
+    <select id="selectServiceOrderOccupancy" resultType="map">
+        select distinct o.order_id orderId, o.work_order_no workOrderNo,
+               o.service_type serviceType, o.service_scope serviceScope,
+               o.service_location serviceLocation,
+               date_format(o.planned_start, '%Y-%m-%dT%H:%i:%s') serviceStart,
+               date_format(o.planned_end, '%Y-%m-%dT%H:%i:%s') serviceEnd,
+               o.execution_status executionStatus,
+               m.responsibility responsibility
+        from expert_service_order o
+        join expert_service_member m on m.order_id = o.order_id
+        where m.user_id = #{userId}
+          and m.member_status = 'ACTIVE'
+          and m.responsibility in ('LEAD_EXPERT', 'COLLABORATOR')
+          and o.execution_status not in ('TERMINATED', 'ARCHIVED', 'TERMINATED_ARCHIVED')
+        <if test="serviceStart != null and serviceEnd != null">
+          and o.planned_start &lt; #{serviceEnd}
+          and o.planned_end &gt; #{serviceStart}
+        </if>
+        <if test="serviceStart == null and serviceEnd == null">
+          and o.planned_end &gt;= current_timestamp
+        </if>
+        order by serviceStart, o.order_id
     </select>
+
 </mapper>

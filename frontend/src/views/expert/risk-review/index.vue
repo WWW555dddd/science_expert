@@ -6,8 +6,24 @@
         <h2>风险预警审核</h2>
         <p>处理投诉、低评价和信用风险事件。确认或忽略预警不会自动删除档案、退出专家或更改接单状态。</p>
       </div>
-      <el-tag type="danger" effect="plain">人工审核</el-tag>
+      <div class="head-actions">
+        <el-button icon="Refresh" :loading="syncing" @click="syncFeedback">
+          同步本机构工单评价
+        </el-button>
+        <el-tag type="danger" effect="plain">人工审核</el-tag>
+      </div>
     </div>
+
+    <el-alert
+      v-if="operationNotice"
+      :title="operationNotice.title"
+      :description="operationNotice.description"
+      :type="operationNotice.type"
+      :closable="true"
+      show-icon
+      class="operation-notice"
+      @close="operationNotice = null"
+    />
 
     <el-form :inline="true" class="search-form">
       <el-form-item label="预警状态">
@@ -15,6 +31,7 @@
           <el-option label="待处理" value="OPEN" />
           <el-option label="已确认" value="ACKNOWLEDGED" />
           <el-option label="已忽略" value="DISMISSED" />
+          <el-option label="已撤销" value="CANCELLED" />
         </el-select>
       </el-form-item>
       <el-form-item>
@@ -31,7 +48,7 @@
         <el-table-column label="信誉分" width="90" align="center">
           <template #default="{ row }">
             <el-tag
-              :type="Number(row.creditScore ?? 100) < 60 ? 'danger' : 'success'"
+              :type="Number(row.creditScore ?? 100) < 70 ? 'danger' : 'success'"
               size="small"
             >
               {{ row.creditScore ?? 100 }}
@@ -72,29 +89,64 @@
     </el-card>
 
     <el-dialog v-model="dialogOpen" title="风险预警审核" width="720px" append-to-body>
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="专家">{{ current.realName || ("用户 " + current.userId) }}</el-descriptions-item>
-        <el-descriptions-item label="当前信誉分">{{ current.creditScore ?? 100 }}</el-descriptions-item>
-        <el-descriptions-item label="类型">{{ riskTypeText(current.riskType) }}</el-descriptions-item>
-        <el-descriptions-item label="等级">{{ current.severity }}</el-descriptions-item>
-        <el-descriptions-item label="来源">{{ current.sourceSystem }}</el-descriptions-item>
-        <el-descriptions-item label="标题" :span="2">{{ current.title }}</el-descriptions-item>
-        <el-descriptions-item label="摘要" :span="2">{{ current.summary }}</el-descriptions-item>
-      </el-descriptions>
-      <el-alert
-        title="确认预警会按风险等级扣减信誉分；低于60分将自动禁止接单。忽略预警不扣分。"
-        type="warning"
-        :closable="false"
-        show-icon
-        class="risk-tip"
-      />
-      <el-form v-if="current.status === 'OPEN'" label-position="top">
-        <el-form-item label="审核意见">
-          <el-input v-model="reviewComment" type="textarea" :rows="3" />
-        </el-form-item>
-      </el-form>
+      <div v-loading="detailLoading">
+        <el-alert
+          v-if="operationNotice"
+          :title="operationNotice.title"
+          :description="operationNotice.description"
+          :type="operationNotice.type"
+          :closable="false"
+          show-icon
+          class="review-result"
+        />
+        <el-descriptions :column="2" border>
+          <el-descriptions-item label="专家">{{ current.realName || ("用户 " + current.userId) }}</el-descriptions-item>
+          <el-descriptions-item label="当前信誉分">{{ current.creditScore ?? 100 }}</el-descriptions-item>
+          <el-descriptions-item label="类型">{{ riskTypeText(current.riskType) }}</el-descriptions-item>
+          <el-descriptions-item label="等级">
+            <el-tag :type="severityTag(current.severity)" size="small">{{ current.severity }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="处理状态">
+            <el-tag :type="statusTag(current.status)" size="small">{{ statusText(current.status) }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="来源">{{ current.sourceSystem }}</el-descriptions-item>
+          <el-descriptions-item label="建议积分变化">
+            {{ current.creditDelta == null ? "按风险等级规则" : signed(current.creditDelta) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="审核人">{{ current.reviewerName || "尚未审核" }}</el-descriptions-item>
+          <el-descriptions-item label="标题" :span="2">{{ current.title }}</el-descriptions-item>
+          <el-descriptions-item label="摘要" :span="2">{{ current.summary }}</el-descriptions-item>
+          <el-descriptions-item v-if="current.reviewComment" label="审核意见" :span="2">
+            {{ current.reviewComment }}
+          </el-descriptions-item>
+        </el-descriptions>
+        <el-alert
+          v-if="current.status === 'CANCELLED'"
+          title="风险已随原评价撤销"
+          description="原工单评价申诉成立，本风险预警已自动关闭，不会扣分。"
+          type="info"
+          :closable="false"
+          show-icon
+          class="risk-tip"
+        />
+        <el-alert
+          v-if="current.status === 'OPEN'"
+          title="确认预警会应用来源工单评价的真实积分变化；信誉分低于 70 时将生成禁止接单申请，审核通过后生效。忽略预警不扣分。"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="risk-tip"
+        />
+        <el-form v-if="current.status === 'OPEN'" label-position="top">
+          <el-form-item label="审核意见">
+            <el-input v-model="reviewComment" type="textarea" :rows="3" />
+          </el-form-item>
+        </el-form>
+      </div>
       <template #footer>
-        <el-button @click="dialogOpen = false">关闭</el-button>
+        <el-button @click="dialogOpen = false">
+          {{ current.status === "OPEN" ? "关闭" : "完成" }}
+        </el-button>
         <template v-if="current.status === 'OPEN'">
           <el-button type="info" plain :loading="reviewing" @click="submit('DISMISS')">忽略预警</el-button>
           <el-button type="primary" :loading="reviewing" @click="submit('ACKNOWLEDGE')">确认并记录</el-button>
@@ -108,32 +160,43 @@
 import {
   getRiskReview,
   listRiskReviews,
-  reviewRisk
+  reviewRisk,
+  syncServiceProfileFeedback
 } from "@/api/expert/platform"
 
 const loading = ref(false)
+const detailLoading = ref(false)
 const reviewing = ref(false)
+const syncing = ref(false)
 const risks = ref([])
 const total = ref(0)
 const dialogOpen = ref(false)
 const current = ref({})
 const reviewComment = ref("")
+const operationNotice = ref(null)
+let listRequestId = 0
 const queryParams = reactive({
   pageNum: 1,
   pageSize: 10,
   status: "OPEN"
 })
 
-function loadList() {
+async function loadList() {
+  const requestId = ++listRequestId
   loading.value = true
-  listRiskReviews(queryParams)
-    .then(res => {
+  try {
+    const res = await listRiskReviews(queryParams)
+    if (requestId === listRequestId) {
       risks.value = res.rows || []
       total.value = res.total || 0
-    })
-    .finally(() => {
-      loading.value = false
-    })
+    }
+  }
+  catch {
+    // 请求层已经统一展示错误信息。
+  }
+  finally {
+    if (requestId === listRequestId) loading.value = false
+  }
 }
 
 function resetQuery() {
@@ -142,44 +205,84 @@ function resetQuery() {
   loadList()
 }
 
-function openDetail(row) {
-  dialogOpen.value = true
-  reviewComment.value = ""
-  getRiskReview(row.riskId).then(res => {
-    current.value = res.data || {}
-  })
+function syncFeedback() {
+  syncing.value = true
+  syncServiceProfileFeedback()
+    .then(res => {
+      const expertCount = res.data?.expertCount || 0
+      const riskCount = (res.data?.experts || [])
+        .reduce((sum, item) => sum + Number(item.riskSuggestionCount || 0), 0)
+      ElMessage.success(`已同步 ${expertCount} 位专家，生成或确认 ${riskCount} 条风险建议`)
+      loadList()
+    })
+    .finally(() => {
+      syncing.value = false
+    })
 }
 
-function submit(action) {
+async function openDetail(row) {
+  dialogOpen.value = true
+  detailLoading.value = true
+  reviewComment.value = ""
+  operationNotice.value = null
+  current.value = { ...row }
+  try {
+    const res = await getRiskReview(row.riskId)
+    current.value = res.data || {}
+  }
+  catch {
+    // 保留列表行数据，请求层已经提示详情加载失败。
+  }
+  finally {
+    detailLoading.value = false
+  }
+}
+
+async function submit(action) {
+  if (reviewing.value || current.value.status !== "OPEN") return
   if (action === "DISMISS" && !reviewComment.value.trim()) {
     ElMessage.warning("忽略预警时必须填写审核意见")
     return
   }
   reviewing.value = true
-  reviewRisk(current.value.riskId, {
-    action,
-    version: current.value.version,
-    comment: reviewComment.value || undefined
-  })
-    .then(res => {
-      const change = res.data?.creditChange
-      if (change)
-      {
-        const blockedText = change.blocked ? "，专家已自动进入禁止接单状态" : ""
-        ElMessage.success(
-          `风险预警已确认，信誉分 ${change.beforeScore} → ${change.afterScore}${blockedText}`
-        )
-      }
-      else
-      {
-        ElMessage.success("风险预警已忽略")
-      }
-      dialogOpen.value = false
-      loadList()
+  operationNotice.value = null
+  try {
+    const res = await reviewRisk(current.value.riskId, {
+      action,
+      version: current.value.version,
+      comment: reviewComment.value || undefined
     })
-    .finally(() => {
-      reviewing.value = false
-    })
+    const result = res.data || {}
+    const changedRisk = result.risk
+    if (changedRisk) current.value = { ...current.value, ...changedRisk }
+    const change = result.creditChange
+    const confirmed = action === "ACKNOWLEDGE"
+    let description = confirmed
+      ? "审核已通过，风险预警已从待处理列表移除。"
+      : "预警已忽略，风险预警已从待处理列表移除。"
+    if (change) {
+      description = `审核已通过，信誉分 ${change.beforeScore} → ${change.afterScore}。`
+      if (change.blockRequested) {
+        description += " 已生成禁止接单申请，请到专家状态审核中处理。"
+      }
+      else if (change.blocked) {
+        description += " 专家当前处于禁止接单状态。"
+      }
+    }
+    operationNotice.value = {
+      type: confirmed ? "success" : "info",
+      title: confirmed ? "风险预警已确认" : "风险预警已忽略",
+      description
+    }
+    ElMessage.success(operationNotice.value.title)
+    await loadList()
+  }
+  catch {
+    // 请求层已经统一展示错误信息，保留弹窗供审核人重试或刷新。
+  }
+  finally {
+    reviewing.value = false
+  }
 }
 
 function riskTypeText(value) {
@@ -194,12 +297,27 @@ function severityTag(value) {
   return { HIGH: "danger", MEDIUM: "warning", LOW: "info" }[value] || "info"
 }
 
+function signed(value) {
+  const number = Number(value || 0)
+  return number > 0 ? `+${number}` : String(number)
+}
+
 function statusText(value) {
-  return { OPEN: "待处理", ACKNOWLEDGED: "已确认", DISMISSED: "已忽略" }[value] || value
+  return {
+    OPEN: "待处理",
+    ACKNOWLEDGED: "已确认",
+    DISMISSED: "已忽略",
+    CANCELLED: "已撤销"
+  }[value] || value
 }
 
 function statusTag(value) {
-  return { OPEN: "danger", ACKNOWLEDGED: "success", DISMISSED: "info" }[value] || "info"
+  return {
+    OPEN: "danger",
+    ACKNOWLEDGED: "success",
+    DISMISSED: "info",
+    CANCELLED: "info"
+  }[value] || "info"
 }
 
 loadList()
@@ -232,11 +350,22 @@ loadList()
   font-weight: 700;
   letter-spacing: .12em;
 }
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 .search-form {
   padding: 16px 16px 0;
   margin-bottom: 16px;
   border-radius: 10px;
   background: #fff;
+}
+.operation-notice {
+  margin-bottom: 16px;
+}
+.review-result {
+  margin-bottom: 16px;
 }
 .risk-tip {
   margin-top: 16px;

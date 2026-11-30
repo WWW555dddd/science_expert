@@ -6,10 +6,10 @@ INSERT IGNORE INTO sys_role
      status, del_flag, create_by, create_time, remark)
 VALUES
     (1003, '业务经办人员', 'business_operator', 30, '1', 1,
-     '0', '0', 'admin', NOW(), '查看正式专家档案、画像、时间和冲突，并处理本次任务接单与正式安排');
+     '0', '0', 'admin', NOW(), '只读查看正式专家档案、画像、服务时间、当前工单占用和冲突说明');
 
 UPDATE sys_role
-SET remark = '查看正式专家档案、画像、时间和冲突，并处理本次任务接单与正式安排'
+SET remark = '只读查看正式专家档案、画像、服务时间、当前工单占用和冲突说明'
 WHERE role_id = 1003;
 
 INSERT IGNORE INTO sys_menu
@@ -20,10 +20,10 @@ VALUES
     (4300, '业务专家查询', 0, 2, 'business-expert', 'expert/business/index', '',
      'BusinessExpert', 1, 0, 'C', '0', '0', 'expert:business:view',
      'guide', 'admin', NOW(), '', NULL,
-     '业务经办人员查看专家事实并处理本次任务接单与正式安排');
+     '业务经办人员只读查看专家事实和当前服务工单占用');
 
 UPDATE sys_menu
-SET remark = '业务经办人员查看专家事实并处理本次任务接单与正式安排'
+SET remark = '业务经办人员只读查看专家事实和当前服务工单占用'
 WHERE menu_id = 4300;
 
 INSERT IGNORE INTO sys_role_menu(role_id, menu_id)

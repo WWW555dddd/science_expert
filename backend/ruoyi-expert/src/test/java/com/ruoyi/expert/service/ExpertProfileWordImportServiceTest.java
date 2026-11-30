@@ -73,6 +73,7 @@ class ExpertProfileWordImportServiceTest
         {
             document.createParagraph().createRun().setText("姓名：李专家");
             document.createParagraph().createRun().setText("工作单位：某研究院");
+            document.createParagraph().createRun().setText("职称：副高级");
             document.createParagraph().createRun().setText("邮箱：li@example.com");
             document.write(output);
             content = output.toByteArray();
@@ -84,6 +85,7 @@ class ExpertProfileWordImportServiceTest
 
         assertEquals("李专家", profile.getRealName());
         assertEquals("某研究院", profile.getOrganization());
+        assertEquals("副高", profile.getProfessionalTitle());
         assertEquals("li@example.com", profile.getEmail());
     }
 

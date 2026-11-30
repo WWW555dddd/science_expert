@@ -140,13 +140,18 @@ public class ExpertCertificationService
             return;
         }
         boolean creditBlocked = creditService.isBelowThreshold(userId);
-        String targetStatus = creditBlocked ? "CREDIT_BLOCKED" : "AVAILABLE";
-        platformMapper.updateProfileServiceStatus(userId, targetStatus);
-        platformMapper.insertStatusLog(userId, "PENDING_CERTIFICATION", targetStatus,
+        platformMapper.updateProfileServiceStatus(userId, "AVAILABLE");
+        platformMapper.insertStatusLog(userId, "PENDING_CERTIFICATION", "AVAILABLE",
                 creditBlocked
-                        ? "专家正式认证通过，但信誉分低于阈值，系统禁止接单"
+                        ? "专家正式认证通过，但信誉分低于阈值，系统生成禁止接单申请"
                         : "专家正式认证通过，系统自动开放接单",
                 creditBlocked ? "1" : "0", operatorId, operatorName);
+        if (creditBlocked)
+        {
+            creditService.requestBlockIfBelowThreshold(userId, operatorId, operatorName,
+                    "专家正式认证时信誉分低于阈值 " + creditService.getBlockThreshold()
+                            + "，系统申请禁止接单");
+        }
     }
 
     private static String angleStatus(Map<String, Object> angle)

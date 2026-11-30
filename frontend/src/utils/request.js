@@ -78,6 +78,8 @@ service.interceptors.response.use(res => {
     const code = res.data.code || 200
     // 获取错误信息
     const msg = errorCode[code] || res.data.msg || errorCode['default']
+    // 仅由明确声明的业务表单处理可恢复冲突，保留其表单及最新编号。
+    if (res.config.handleBusinessCodes?.includes(code)) return Promise.resolve(res.data)
     // 二进制数据则直接返回
     if (res.request.responseType ===  'blob' || res.request.responseType ===  'arraybuffer') {
       return res.data

@@ -18,7 +18,6 @@ public class ExpertSchedule extends BaseEntity
     private String startTime;
     private String endTime;
     private String serviceMode;
-    private Integer weeklyCapacity;
     private String effectiveFrom;
 
     public Long getScheduleId()
@@ -83,16 +82,6 @@ public class ExpertSchedule extends BaseEntity
     public void setServiceMode(String serviceMode)
     {
         this.serviceMode = serviceMode;
-    }
-
-    public Integer getWeeklyCapacity()
-    {
-        return weeklyCapacity;
-    }
-
-    public void setWeeklyCapacity(Integer weeklyCapacity)
-    {
-        this.weeklyCapacity = weeklyCapacity;
     }
 
     public String getEffectiveFrom()

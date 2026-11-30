@@ -87,7 +87,6 @@ class KnowledgeGraphAgentToolsTest
         ExpertSchedule schedule = new ExpertSchedule();
         schedule.setWeekday(5);
         schedule.setServiceMode("BOTH");
-        schedule.setWeeklyCapacity(2);
         schedule.setEffectiveFrom("2026-11-01");
         when(platformMapper.selectProfileByUserId(21L)).thenReturn(profile);
         when(platformMapper.selectScheduleByUserId(21L)).thenReturn(List.of(schedule));
@@ -114,7 +113,6 @@ class KnowledgeGraphAgentToolsTest
         ExpertSchedule schedule = new ExpertSchedule();
         schedule.setWeekday(5);
         schedule.setServiceMode("BOTH");
-        schedule.setWeeklyCapacity(2);
         ExpertUnavailablePeriod unavailable = new ExpertUnavailablePeriod();
         unavailable.setStartTime("2026-11-20 09:00:00");
         unavailable.setEndTime("2026-11-20 15:00:00");
@@ -145,7 +143,6 @@ class KnowledgeGraphAgentToolsTest
         ExpertSchedule schedule = new ExpertSchedule();
         schedule.setWeekday(5);
         schedule.setServiceMode("ONSITE");
-        schedule.setWeeklyCapacity(1);
         when(platformMapper.selectProfileByUserId(31L)).thenReturn(available);
         when(platformMapper.selectProfileByUserId(32L)).thenReturn(paused);
         when(platformMapper.selectScheduleByUserId(31L)).thenReturn(List.of(schedule));
@@ -172,7 +169,6 @@ class KnowledgeGraphAgentToolsTest
         ExpertSchedule schedule = new ExpertSchedule();
         schedule.setWeekday(5);
         schedule.setServiceMode("BOTH");
-        schedule.setWeeklyCapacity(2);
         when(platformMapper.selectProfileByUserId(41L)).thenReturn(profile);
         when(platformMapper.selectScheduleByUserId(41L)).thenReturn(List.of(schedule));
         ExpertGraphDimension risk = dimension("TECH_RISK_IDENT", "风险识别", 92, 0.9);

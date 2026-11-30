@@ -23,7 +23,7 @@ import com.ruoyi.expert.domain.ExpertProfileUpdateReviewRequest;
 import com.ruoyi.expert.domain.ExpertProfileUpdateSuggestion;
 import com.ruoyi.expert.domain.ExpertProfileUpdateSuggestionItem;
 import com.ruoyi.expert.domain.ExpertServiceEvidence;
-import com.ruoyi.expert.mapper.ExpertOpenApiMapper;
+import com.ruoyi.expert.mapper.ExpertServiceEvidenceMapper;
 import com.ruoyi.expert.mapper.ExpertPlatformMapper;
 import com.ruoyi.expert.mapper.ExpertProfileUpdateMapper;
 
@@ -37,7 +37,7 @@ class ExpertProfileUpdateServiceTest
     private ExpertPlatformMapper platformMapper;
 
     @Mock
-    private ExpertOpenApiMapper openApiMapper;
+    private ExpertServiceEvidenceMapper evidenceMapper;
 
     @Mock
     private ExpertDimensionViewService dimensionViewService;
@@ -62,7 +62,7 @@ class ExpertProfileUpdateServiceTest
         evidence.setSourceSystem("mock-dispatch");
         when(updateMapper.selectByEvidenceId(5L)).thenReturn(null);
         when(platformMapper.selectProfileByUserId(12L)).thenReturn(profile());
-        when(openApiMapper.selectRecentServiceEvidenceByUserId(12L, 10))
+        when(evidenceMapper.selectRecentServiceEvidenceByUserId(12L, 10))
                 .thenReturn(List.of(evidence));
         when(evidenceAgentService.analyze(any(), any(), any(), any())).thenReturn(null);
         when(evidenceAgentService.getModelName()).thenReturn("deepseek-chat");
@@ -94,7 +94,7 @@ class ExpertProfileUpdateServiceTest
         evidence.setSummary("报告按期提交，技术结论完整");
         when(updateMapper.selectByEvidenceId(6L)).thenReturn(null);
         when(platformMapper.selectProfileByUserId(12L)).thenReturn(profile());
-        when(openApiMapper.selectRecentServiceEvidenceByUserId(12L, 10))
+        when(evidenceMapper.selectRecentServiceEvidenceByUserId(12L, 10))
                 .thenReturn(List.of(evidence));
         when(dimensionViewService.dimensions(12L, "DRAFT")).thenReturn(List.of(
                 dimension("PERF_REPORT_QUALITY", "历史报告质量", 80)));
@@ -118,6 +118,52 @@ class ExpertProfileUpdateServiceTest
         assertEquals("AGENT", suggestion.getGenerationMode());
         assertEquals("deepseek-chat", suggestion.getModelName());
         assertEquals(86.0, suggestion.getItems().get(0).getSuggestedScore());
+    }
+
+    @Test
+    void restrictsLiveAgentToDimensionCodesCarriedByRating()
+    {
+        ExpertServiceEvidence evidence = new ExpertServiceEvidence();
+        evidence.setEvidenceId(7L);
+        evidence.setUserId(12L);
+        evidence.setEvidenceType("EVALUATION");
+        evidence.setRawPayload("""
+                {"firstDimensionCode":"PERF_REPORT_QUALITY",
+                 "secondDimensionCode":"SERVICE_RESPONSE",
+                 "firstScore":1,"secondScore":2}
+                """);
+        when(updateMapper.selectByEvidenceId(7L)).thenReturn(null);
+        when(platformMapper.selectProfileByUserId(12L)).thenReturn(profile());
+        when(evidenceMapper.selectRecentServiceEvidenceByUserId(12L, 10))
+                .thenReturn(List.of(evidence));
+        when(dimensionViewService.dimensions(12L, "DRAFT")).thenReturn(List.of(
+                dimension("PERF_REPORT_QUALITY", "历史报告质量", 75),
+                dimension("SERVICE_RESPONSE", "响应时效", 0),
+                dimension("SERVICE_COMPLIANCE", "规范与保密合规", 0)));
+        when(evidenceAgentService.analyze(any(), any(), any(), any())).thenReturn(
+                new ExpertProfileEvidenceAgentService.Analysis(
+                        "评价建议", 0.8,
+                        List.of(
+                                new ExpertProfileEvidenceAgentService.Item(
+                                        "PERF_REPORT_QUALITY", 68, "评分依据",
+                                        "报告延期两天", 0.8),
+                                new ExpertProfileEvidenceAgentService.Item(
+                                        "SERVICE_COMPLIANCE", 10, "越界维度",
+                                        "模型额外推断", 0.6)),
+                        "{\"items\":[]}"));
+        when(evidenceAgentService.getModelName()).thenReturn("deepseek-chat");
+        doAnswer(invocation -> {
+            ExpertProfileUpdateSuggestion suggestion = invocation.getArgument(0);
+            suggestion.setSuggestionId(12L);
+            return 1;
+        }).when(updateMapper).insertSuggestion(any(ExpertProfileUpdateSuggestion.class));
+
+        ExpertProfileUpdateSuggestion suggestion =
+                profileUpdateService.generate(evidence);
+
+        assertEquals(1, suggestion.getItems().size());
+        assertEquals("PERF_REPORT_QUALITY",
+                suggestion.getItems().get(0).getDimensionCode());
     }
 
     @Test
@@ -159,7 +205,7 @@ class ExpertProfileUpdateServiceTest
 
         verify(platformMapper).insertExpertReleaseVersion(any());
         verify(updateMapper).updateProfileGraphVersion(12L, 3);
-        verify(openApiMapper).updateServiceEvidenceStatus(5L, "APPLIED");
+        verify(evidenceMapper).updateServiceEvidenceStatus(5L, "APPLIED");
     }
 
     @Test

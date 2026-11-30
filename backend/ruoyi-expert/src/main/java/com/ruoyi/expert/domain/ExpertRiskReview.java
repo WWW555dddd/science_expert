@@ -33,6 +33,7 @@ public class ExpertRiskReview
     private String sourceSystem;
     private String sourceKind;
     private String occurredAt;
+    private Integer creditDelta;
     private String createTime;
     private String resolvedTime;
 
@@ -214,6 +215,16 @@ public class ExpertRiskReview
     public void setOccurredAt(String occurredAt)
     {
         this.occurredAt = occurredAt;
+    }
+
+    public Integer getCreditDelta()
+    {
+        return creditDelta;
+    }
+
+    public void setCreditDelta(Integer creditDelta)
+    {
+        this.creditDelta = creditDelta;
     }
 
     public String getCreateTime()

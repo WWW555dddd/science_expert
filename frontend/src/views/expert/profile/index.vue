@@ -46,7 +46,7 @@
               </el-col>
               <el-col :sm="12">
                 <el-form-item label="职称职务">
-                  <el-input v-model="profileForm.professionalTitle" maxlength="64" />
+                  <ExpertTitleSelect v-model="profileForm.professionalTitle" />
                 </el-form-item>
               </el-col>
               <el-col :sm="12">
@@ -137,6 +137,7 @@ import {
 import Download from "@/plugins/download"
 import { getToken } from "@/utils/auth"
 import ExpertScheduleGantt from "@/components/ExpertScheduleGantt/index.vue"
+import ExpertTitleSelect from "@/components/ExpertTitleSelect/index.vue"
 import ExpertUnavailablePeriods from "@/components/ExpertUnavailablePeriods/index.vue"
 import ExpertVersionHistory from "@/components/ExpertVersionHistory/index.vue"
 
